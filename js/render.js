@@ -10,7 +10,14 @@
    attached to the document while recording — Android in-app browsers
    capture nothing from a detached canvas, which produced a 0-byte
    file reported as success. Empty blobs are now rejected, never
-   reported as a good video; see the watchdog + guards in renderVideo. */
+   reported as a good video; see the watchdog + guards in renderVideo.
+   2026-12-10 fix (FIX2-WEB-RENDER-HANGS-AT-END): the recorder's
+   onstop never fired in the owner's phone browser, so a finished
+   render hung forever at 16s/16s. Finalization is now robust:
+   requestData() before stop(), a guarded stop(), an 8s finalize
+   fallback that settles from the chunks that arrived, and a hard
+   overall deadline that ends the render with a plain error instead
+   of hanging silently. See finalize() / settleFromChunks(). */
 
 (function () {
   'use strict';
@@ -310,6 +317,19 @@
       var startCtxTime = 0;
       var wallStart = 0;
       var watchdogTimer = null;
+      var finalizeTimer = null;
+      var overallTimer = null;
+      var finalizeStarted = false;
+      var totalChunkBytes = 0;
+      // FIX2 (2026-12-10): finalization timers. The recorder's onstop
+      // never fired in the owner's phone browser, so a finished render
+      // hung forever at full progress. finalize() flushes + stops with
+      // a fallback; the overall deadline is the last resort.
+      var finalizeTimer = null;
+      var overallTimer = null;
+      var finalizing = false;
+      var FINALIZE_TIMEOUT_MS = 8000; // onstop must fire within 8s of stop()
+      var OVERALL_DEADLINE_EXTRA_MS = 30000; // past the video length, give up
       function videoTrackState() {
         try {
           var tracks = videoStream.getVideoTracks();
@@ -323,6 +343,8 @@
         if (settled) return;
         settled = true;
         clearTimeout(watchdogTimer);
+        clearTimeout(finalizeTimer);
+        clearTimeout(overallTimer);
         detachCanvas();
         try { if (recorder && recorder.state !== 'inactive') recorder.stop(); } catch (e) { /* ignore */ }
         reject(err);
@@ -457,12 +479,36 @@
         });
       }
 
+      // FIX2 hard deadline: however the render stalls (frames stop,
+      // the warm-up never runs, onstop never fires, stop() throws),
+      // the page must never hang silently. Set here — at render start,
+      // before the rAF-dependent warm-up chain — so even a stall before
+      // the recorder exists is caught. Past the video length + 30s,
+      // end it with a plain error. Cleared on settle.
+      overallTimer = setTimeout(function () {
+        if (!settled) fail(new Error(
+          'Render timed out — the recorder did not finish within ' +
+          Math.round(totalSecs + OVERALL_DEADLINE_EXTRA_MS / 1000) +
+          's for a ' + totalSecs.toFixed(1) + 's video. ' +
+          '(chunks: ' + chunks.length + ', recorder: ' +
+          (recorder ? recorder.state : '(none)') + ', audio: ' + audioMode + '). ' +
+          'Try Chrome on Android or desktop Chrome.'));
+      }, totalSecs * 1000 + OVERALL_DEADLINE_EXTRA_MS);
       waitAudioRunning(1000).then(beginRecording);
 
-      function handleStop() {
+      // FIX2 (2026-12-10): settle the render from the chunks collected
+      // so far. Used by the recorder's onstop AND by the finalize
+      // fallback when onstop never fires. Resolves with the video when
+      // the chunks hold a real file; rejects with a plain error when
+      // they do not. `finalizedBy` tells the report which path ran:
+      // 'onstop' (normal), 'watchdog' (onstop never fired — the live
+      // bug), 'stop-threw' (stop() itself threw).
+      function settleFromChunks(finalizedBy) {
         if (settled) return;
         settled = true;
         clearTimeout(watchdogTimer);
+        clearTimeout(finalizeTimer);
+        clearTimeout(overallTimer);
         detachCanvas();
         var totalBytes = 0;
         chunks.forEach(function (c) { totalBytes += c.size; });
@@ -475,7 +521,7 @@
           return reject(new Error(
             'This browser recorded 0 bytes of video — the render ran but the ' +
             'encoder received no frames. (mimeType tried: ' + (mimeType || '(browser default)') +
-            ', actual: ' + (recorder.mimeType || '(none)') +
+            ', actual: ' + ((recorder && recorder.mimeType) || '(none)') +
             ', chunks: ' + chunks.length +
             ', video track: ' + videoTrackState() +
             ', audio: ' + audioMode + '). Try Chrome on Android or desktop Chrome.'));
@@ -485,7 +531,7 @@
             'The recorded file is only ' + blob.size + ' bytes for a ' +
             totalSecs.toFixed(1) + 's video — too small to be a real video, ' +
             'so it was not offered as a download. (mimeType: ' +
-            (recorder.mimeType || mimeType || '(none)') + ', chunks: ' + chunks.length +
+            ((recorder && recorder.mimeType) || mimeType || '(none)') + ', chunks: ' + chunks.length +
             ', video track: ' + videoTrackState() + '). Try Chrome on Android or desktop Chrome.'));
         }
         resolve({
@@ -496,10 +542,37 @@
           format: 'webm',
           chunks: chunks.length,
           bytesPerSecond: Math.round(totalBytes / Math.max(1, totalSecs)),
-          recorderMimeType: recorder.mimeType || mimeType || '',
+          recorderMimeType: (recorder && recorder.mimeType) || mimeType || '',
           audioTrack: audioMode,
-          clock: clockMode
+          clock: clockMode,
+          finalizedBy: finalizedBy
         });
+      }
+
+      function handleStop() { settleFromChunks('onstop'); }
+
+      // FIX2 (2026-12-10): robust finalization. The old code did a bare
+      // recorder.stop() in a setTimeout and waited on onstop forever —
+      // in the owner's phone browser onstop never fired, so the render
+      // hung at full progress with no error. Now: flush the final chunk
+      // with requestData(), stop with a guard (a throwing stop() settles
+      // from the chunks at once), and if onstop still has not fired 8s
+      // after stop(), settle from the chunks anyway. Idempotent.
+      function finalize() {
+        if (finalizing || settled) return;
+        finalizing = true;
+        try { if (recorder && recorder.requestData) recorder.requestData(); } catch (e) { /* ignore */ }
+        setTimeout(function () {
+          if (settled) return;
+          var threw = false;
+          try {
+            if (recorder && recorder.state !== 'inactive') recorder.stop();
+          } catch (e) { threw = true; }
+          if (threw) { settleFromChunks('stop-threw'); return; }
+          finalizeTimer = setTimeout(function () {
+            settleFromChunks('watchdog');
+          }, FINALIZE_TIMEOUT_MS);
+        }, 150);
       }
 
       function frameAt(elapsed) {
@@ -537,7 +610,7 @@
         }
         if (elapsed >= totalSecs && !stopped) {
           stopped = true;
-          setTimeout(function () { recorder.stop(); }, 300);
+          setTimeout(finalize, 300);
           return;
         }
         requestAnimationFrame(tick);
