@@ -212,6 +212,12 @@
   }
 
   function showResult(result, questions) {
+    // Defensive guard (render.js already rejects empty blobs): never show
+    // a player + download button for a 0-byte file.
+    if (!result.blob || !result.blob.size) {
+      setProgress(0, 'Render failed: the browser recorded an empty (0-byte) video file. Try Chrome on Android or desktop Chrome.');
+      return;
+    }
     var url = URL.createObjectURL(result.blob);
     var video = $('videoPreview');
     video.src = url;

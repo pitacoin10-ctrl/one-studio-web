@@ -276,6 +276,18 @@
       var chunks = [];
       recorder.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
 
+      // Diagnostics for the empty-file guard below. audioMode/clockMode
+      // are upgraded by the Android capture fix (Part 2); the guard only
+      // needs them to exist and be truthful.
+      var audioMode = 'silent';
+      var clockMode = 'audio';
+      function videoTrackState() {
+        try {
+          var tracks = videoStream.getVideoTracks();
+          return tracks.length ? tracks[0].readyState : '(no video track)';
+        } catch (e) { return '(unknown)'; }
+      }
+
       // Build the timeline: per question, narration phase, countdown,
       // answer phase. Durations come from the real audio when present,
       // otherwise from a speech estimate (silent render).
@@ -314,13 +326,41 @@
       });
 
       recorder.onstop = function () {
+        var totalBytes = 0;
+        chunks.forEach(function (c) { totalBytes += c.size; });
         var blob = new Blob(chunks, { type: mimeType.split(';')[0] || 'video/webm' });
+        // NEVER report success on an empty file: a 0-byte (or near-0) blob
+        // means the browser's encoder got no frames at all. The old code
+        // resolved it as a good video ("Video ready", 0.00 MB, broken
+        // player). Reject with the reason instead, with diagnostics.
+        if (!chunks.length || !blob.size) {
+          return reject(new Error(
+            'This browser recorded 0 bytes of video — the render ran but the ' +
+            'encoder received no frames. (mimeType tried: ' + (mimeType || '(browser default)') +
+            ', actual: ' + (recorder.mimeType || '(none)') +
+            ', chunks: ' + chunks.length +
+            ', video track: ' + videoTrackState() +
+            ', audio: ' + audioMode + '). Try Chrome on Android or desktop Chrome.'));
+        }
+        if (blob.size < 1024 && totalSecs > 3) {
+          return reject(new Error(
+            'The recorded file is only ' + blob.size + ' bytes for a ' +
+            totalSecs.toFixed(1) + 's video — too small to be a real video, ' +
+            'so it was not offered as a download. (mimeType: ' +
+            (recorder.mimeType || mimeType || '(none)') + ', chunks: ' + chunks.length +
+            ', video track: ' + videoTrackState() + '). Try Chrome on Android or desktop Chrome.'));
+        }
         resolve({
           blob: blob,
           mimeType: blob.type,
           renderMs: performance.now() - startedAt,
           durationMs: totalSecs * 1000,
-          format: 'webm'
+          format: 'webm',
+          chunks: chunks.length,
+          bytesPerSecond: Math.round(totalBytes / Math.max(1, totalSecs)),
+          recorderMimeType: recorder.mimeType || mimeType || '',
+          audioTrack: audioMode,
+          clock: clockMode
         });
       };
       recorder.onerror = function (e) { reject(new Error('Recorder error: ' + (e.error || e))); };
