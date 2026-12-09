@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="light dark" />
+<title>One Studio Web — New Video</title>
+<link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">One Studio <span class="web-tag">Web</span></div>
+  <div class="topbar-note">v1 · free · runs in your browser</div>
+</header>
+
+<main class="page">
+  <!-- ============ New Video ============ -->
+  <section class="card phone" aria-label="New Video">
+    <h1>New Video</h1>
+
+    <label class="field-label" for="videoTopic">Video topic</label>
+    <input class="title-input" id="videoTopic" type="text"
+           placeholder="e.g. Class 9 Chemistry" autocomplete="off" />
+
+    <div class="group">
+      <button class="row" type="button" id="topicRow">
+        <span class="texts">
+          <span class="name">Select topic</span>
+          <span class="value" id="topicValue">All topics</span>
+        </span>
+        <span class="chev" aria-hidden="true">‹</span>
+      </button>
+      <button class="row" type="button" id="questionsRow">
+        <span class="texts">
+          <span class="name">Select questions</span>
+          <span class="value" id="questionsValue">10 selected · 0 in bank</span>
+        </span>
+        <span class="chev" aria-hidden="true">‹</span>
+      </button>
+      <button class="row" type="button" id="templateRow">
+        <span class="texts">
+          <span class="name">Design Template</span>
+          <span class="value" id="templateValue">Template: Default</span>
+        </span>
+        <span class="chev" aria-hidden="true">‹</span>
+      </button>
+    </div>
+
+    <!-- Topic picker (hidden until the Topic row is tapped) -->
+    <div class="picker" id="topicPicker" hidden>
+      <div class="picker-title">Topic</div>
+      <div class="picker-list" id="topicList"></div>
+    </div>
+
+    <!-- Questions picker (hidden until the Questions row is tapped) -->
+    <div class="picker" id="questionsPicker" hidden>
+      <div class="picker-title">Questions</div>
+      <label class="field-label" for="questionCount">How many questions?</label>
+      <input class="title-input" id="questionCount" type="number" min="1" max="50" value="10" />
+      <label class="check-line"><input type="checkbox" id="shuffleQuestions" /> Shuffle order</label>
+      <div class="picker-list" id="questionList"></div>
+    </div>
+
+    <!-- Template picker (hidden until the Template row is tapped) -->
+    <div class="picker" id="templatePicker" hidden>
+      <div class="picker-title">Design Template</div>
+      <div class="picker-list" id="templateList"></div>
+    </div>
+
+    <div class="more">
+      <button class="more-toggle" type="button" id="moreToggle" aria-expanded="false" aria-controls="morePanel">
+        More settings
+        <span class="chev" aria-hidden="true">‹</span>
+      </button>
+      <div class="more-panel" id="morePanel">
+        <div class="more-card">
+          <p class="seg-label">Format</p>
+          <div class="segmented" role="group" aria-label="Format">
+            <button type="button" aria-pressed="true" data-format="fast">Fast (new)</button>
+            <button type="button" aria-pressed="false" data-format="classic">Classic</button>
+          </div>
+
+          <div class="switch-row">
+            <span class="label">Speak the letter with the correct answer (A / B / C / D)</span>
+            <button class="switch" type="button" role="switch" aria-checked="true" id="swSpeakLetter" aria-label="Speak the letter with the correct answer"></button>
+          </div>
+          <div class="switch-row">
+            <span class="label">Speak the question number before the question</span>
+            <button class="switch" type="button" role="switch" aria-checked="false" id="swSpeakNumber" aria-label="Speak the question number before the question"></button>
+          </div>
+          <div class="switch-row">
+            <span class="label">Speak the options in a fast video</span>
+            <button class="switch" type="button" role="switch" aria-checked="true" id="swSpeakOptions" aria-label="Speak the options in a fast video"></button>
+          </div>
+
+          <button class="voice-check" type="button" id="voiceCheckBtn">Check voice</button>
+          <div class="voice-check-result" id="voiceCheckResult" aria-live="polite"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="actions">
+      <button class="btn-preview" type="button" id="previewBtn">Preview (first question)</button>
+      <button class="btn-make" type="button" id="makeVideoBtn">Make Video</button>
+    </div>
+    <p class="save-note">Video downloads as a file — save it where you like.</p>
+
+    <!-- Render progress + preview -->
+    <div class="render" id="renderBox" hidden>
+      <div class="render-status" id="renderStatus" aria-live="polite">Ready.</div>
+      <div class="progress"><div class="progress-bar" id="renderBar" style="width:0%"></div></div>
+      <video id="videoPreview" controls playsinline hidden></video>
+      <div class="render-meta" id="renderMeta"></div>
+      <a class="btn-download" id="downloadBtn" hidden download="one-studio-video.webm">Download video</a>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </section>
+
+  <!-- ============ Bank ============ -->
+  <section class="card">
+    <h2>Question bank</h2>
+    <p class="muted" id="bankSummary">0 questions in the bank.</p>
+    <div class="bank-actions">
+      <label class="btn-file">Import CSV
+        <input type="file" id="csvFile" accept=".csv,text/csv" hidden />
+      </label>
+      <button type="button" class="btn-ghost" id="loadSampleBtn">Load sample set (10)</button>
+      <button type="button" class="btn-ghost" id="clearBankBtn">Clear bank</button>
+      <button type="button" class="btn-ghost" id="exportBankBtn">Export CSV</button>
+    </div>
+    <p class="hint">CSV header: certificate,domain,objective,question,option_a,option_b,option_c,option_d,correct,explanation,source,formulanames,formulanamesur,notes</p>
+    <div class="bank-list" id="bankList"></div>
+  </section>
+
+  <!-- ============ Settings ============ -->
+  <section class="card">
+    <h2>Settings</h2>
+    <label class="field-label" for="geminiKey">Gemini TTS key</label>
+    <input class="title-input" id="geminiKey" type="password" autocomplete="off"
+           placeholder="AI Studio key — stays in this browser only" />
+    <p class="hint">The key is saved in this browser only (localStorage). It is sent to Google
+      only when making a voice, never anywhere else. Without a key, videos render with
+      a silent track — the picture and timing still work.</p>
+    <label class="field-label" for="voiceSelect">Voice</label>
+    <select class="title-input" id="voiceSelect"></select>
+    <label class="field-label" for="modelSelect">TTS model</label>
+    <select class="title-input" id="modelSelect"></select>
+    <button type="button" class="btn-ghost" id="testKeyBtn">Test key</button>
+    <div class="voice-check-result" id="testKeyResult" aria-live="polite"></div>
+    <label class="field-label" for="thinkTime">Think time (seconds)</label>
+    <input class="title-input" id="thinkTime" type="number" min="2" max="15" value="5" />
+  </section>
+</main>
+
+<footer class="foot">One Studio Web v1 · static site, no server · English UI (Urdu quiz labels kept where the bank has them)</footer>
+
+<script src="js/narration.js"></script>
+<script src="js/gemini.js"></script>
+<script src="js/bank.js"></script>
+<script src="js/render.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

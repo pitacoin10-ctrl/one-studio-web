@@ -1,0 +1,53 @@
+# One Studio Web — v1
+
+A free, static, plain HTML/CSS/JS version of One Studio. No build step, no
+server, no paid service. Runs from any static host (Cloudflare Pages free /
+GitHub Pages) and from a local file server (`python3 -m http.server`).
+
+## Run it
+
+```
+python3 -m http.server 8000
+# open http://localhost:8000/
+```
+
+## What v1 does
+
+- **New Video screen** — same simple design as the approved app mock
+  (v0.16.51): subject field, grouped card (Topic / Questions / Design
+  Template), collapsed "More settings" (format, narration switches),
+  Preview + Make Video. English UI.
+- **Question bank** — CSV import (same header as the app CSVs) + a built-in
+  sample set of 10 Class 9 Chemistry questions, so it works with no import.
+  Bank is saved in the browser (localStorage).
+- **Voice** — Gemini TTS key field in Settings. The key stays in the browser
+  only and is sent to Google only when making a voice. Same narration rules
+  as the app: question + options by name + answer; formula names spoken,
+  never raw formulas; bond options spoken as names (C-C → carbon-carbon,
+  Cl-Cl → chlorine-chlorine, O-O → oxygen-oxygen, F-F → fluorine-fluorine).
+- **Render in browser** — canvas frames + voice, joined into a downloadable
+  video (WebCodecs MP4 if available, else MediaRecorder WebM). 1080×1920
+  vertical, question card, options, countdown, correct-answer highlight.
+  Progress shown during render; render time measured and reported.
+- **Preview** — play the rendered video in the page before download.
+
+## Files
+
+- `index.html` — the whole UI (New Video, Bank, Settings).
+- `css/style.css` — styles, follows the approved mock.
+- `js/bank.js` — CSV import/export, bank storage, sample set.
+- `js/narration.js` — spoken-text rules (formula names, bonds, math) ported
+  from the app's FormulaBox/NarrationGuard.
+- `js/gemini.js` — Gemini TTS client (model chain, key check, PCM decode).
+- `js/render.js` — canvas renderer + MediaRecorder/WebCodecs recorder.
+- `js/app.js` — wiring: pickers, settings, render flow.
+- `samples/chem9-sample.csv` — the sample set as a CSV, for import testing.
+
+## Limits (v1)
+
+- English UI only (Urdu quiz labels are kept where the bank has them).
+- No Gemini key on the build machine, so the voice path is code-reviewed +
+  request-shaped, not live-tested here; videos render with a silent track
+  when no key is set, and the report says so plainly.
+- Render speed depends on the machine/browser; measured times are in the
+  bridge REPORT.
