@@ -232,7 +232,8 @@
       ' · ' + (result.chunks || 0) + ' chunks' +
       (result.bytesPerSecond ? ' · ' + (result.bytesPerSecond / 1024).toFixed(0) + ' KB/s' : '') +
       ' · audio: ' + (result.audioTrack || 'silent') +
-      ' · clock: ' + (result.clock || 'audio');
+      ' · clock: ' + (result.clock || 'audio') +
+      (result.finalizedBy && result.finalizedBy !== 'onstop' ? ' · finalized by ' + result.finalizedBy + ' (onstop did not fire)' : '');
     $('renderMeta').textContent =
       'Format: WebM (' + result.mimeType + ') · 1080×1920 · ' + questions.length + ' question' + (questions.length === 1 ? '' : 's') +
       '\nVideo length: ' + (result.durationMs / 1000).toFixed(1) + 's · rendered in ' + (result.renderMs / 1000).toFixed(1) + 's · file: ' + mb + ' MB' +

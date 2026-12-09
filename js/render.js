@@ -575,6 +575,29 @@
         }, 150);
       }
 
+      // FIX2 (2026-12-10): live diagnostics for the progress line, so
+      // the next live test shows exactly where a render stops (chunks
+      // received, bytes so far, recorder state) instead of a frozen %.
+      function totalBytesSoFar() {
+        var b = 0;
+        chunks.forEach(function (c) { b += c.size; });
+        return b;
+      }
+      function diagText() {
+        return 'Recorder: ' + (recorder ? recorder.state : 'starting') +
+          ' · ' + chunks.length + ' chunks · ' + Math.round(totalBytesSoFar() / 1024) + ' KB' +
+          ' · audio: ' + audioMode;
+      }
+      function diagObject() {
+        return {
+          chunks: chunks.length,
+          bytes: totalBytesSoFar(),
+          recorderState: recorder ? recorder.state : 'starting',
+          audioMode: audioMode,
+          clockMode: clockMode
+        };
+      }
+
       function frameAt(elapsed) {
         for (var i = 0; i < timeline.length; i++) {
           var e = timeline[i];
@@ -606,7 +629,8 @@
         if (opts.onProgress) {
           opts.onProgress(Math.min(1, elapsed / totalSecs),
             'Rendering question ' + (f.entry.index + 1) + ' of ' + questions.length +
-            ' — ' + f.phase + ' (' + Math.round(elapsed) + 's / ' + Math.round(totalSecs) + 's)');
+            ' — ' + f.phase + ' (' + Math.round(elapsed) + 's / ' + Math.round(totalSecs) + 's)' +
+            ' · ' + diagText(), diagObject());
         }
         if (elapsed >= totalSecs && !stopped) {
           stopped = true;
