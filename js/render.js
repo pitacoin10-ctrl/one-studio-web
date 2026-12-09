@@ -5,7 +5,9 @@
    WebCodecs MP4 is NOT produced in v1: VideoEncoder can encode frames,
    but there is no MP4 muxer in the browser, so an .mp4 file cannot be
    assembled without one. See getRenderInfo() / the bridge REPORT.
-   No key = silent track; picture and timing still render.
+   No key = video-only stream (FIX2: a silent audio track stalled the
+   muxer on the phone browser, so no audio track is attached when
+   there is no voice); picture and timing still render.
    2026-12-09 fix (FIX-WEB-RENDER-EMPTY-FILE): the render canvas is
    attached to the document while recording — Android in-app browsers
    capture nothing from a detached canvas, which produced a 0-byte
@@ -434,9 +436,20 @@
                 'Try Chrome on Android or desktop Chrome.'));
             }
             var stream;
-            if (audioCtx.state === 'running') {
+            // FIX2 (2026-12-10): attach the audio track ONLY when there
+            // is real voice to play. The old code attached the
+            // MediaStreamDestination's audio track whenever the context
+            // ran — even with no key, when nothing is ever connected to
+            // it, so the track carries pure silence. In the owner's phone
+            // browser that silent track appears to stall the muxer: the
+            // recorder never finalizes (onstop never fires) and the
+            // render hangs at the last frame. With no voice there is
+            // nothing to lose by leaving the audio track out entirely,
+            // and the wall clock drives the timeline instead.
+            var useAudio = audioCtx.state === 'running' && hasVoice;
+            if (useAudio) {
               clockMode = 'audio';
-              audioMode = hasVoice ? 'voice' : 'silent';
+              audioMode = 'voice';
               startCtxTime = audioCtx.currentTime + 0.25;
               stream = new MediaStream(
                 videoStream.getVideoTracks().concat(audioDest.stream.getAudioTracks()));
@@ -445,10 +458,10 @@
                 playBuffer(entry.answer.buffer, startCtxTime + entry.answer.start);
               });
             } else {
-              // Suspended context: video-only, wall clock. Voice cannot
-              // play from a suspended context anyway, so nothing is lost.
               clockMode = 'wall';
-              audioMode = 'silent (no audio track — AudioContext suspended)';
+              audioMode = hasVoice
+                ? 'video-only — AudioContext suspended (voice could not play)'
+                : 'video-only — no voice (no key), audio track omitted';
               wallStart = performance.now();
               stream = videoStream;
             }
@@ -494,7 +507,11 @@
           (recorder ? recorder.state : '(none)') + ', audio: ' + audioMode + '). ' +
           'Try Chrome on Android or desktop Chrome.'));
       }, totalSecs * 1000 + OVERALL_DEADLINE_EXTRA_MS);
-      waitAudioRunning(1000).then(beginRecording);
+      // FIX2: with no voice there is nothing for the AudioContext to
+      // play, so skip the resume wait and record video-only straight
+      // away (also removes a 1s delay from silent renders).
+      if (hasVoice) waitAudioRunning(1000).then(beginRecording);
+      else beginRecording();
 
       // FIX2 (2026-12-10): settle the render from the chunks collected
       // so far. Used by the recorder's onstop AND by the finalize

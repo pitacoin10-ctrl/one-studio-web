@@ -47,8 +47,8 @@ python3 -m http.server 8000
 
 - English UI only (Urdu quiz labels are kept where the bank has them).
 - No Gemini key on the build machine, so the voice path is code-reviewed +
-  request-shaped, not live-tested here; videos render with a silent track
-  when no key is set, and the report says so plainly.
+  request-shaped, not live-tested here; videos render video-only when no key
+  is set (no silent audio track — FIX2 below), and the report says so plainly.
 - Render is real-time (canvas capture runs at 1x speed): a 1-question video
   (~12.6s long) rendered in ~13.2s in the stubbed-DOM harness on the build
   machine; a 10-question video takes roughly 2.5–3 minutes. Real-browser
@@ -64,6 +64,17 @@ python3 -m http.server 8000
   fallbacks, 4-second no-data watchdog, and an empty-blob guard that
   rejects instead of reporting success. Harness 4/4 pass; live
   phone-browser re-test still pending with Cooper.
+- 2026-12-10 phone-browser fix (FIX2-WEB-RENDER-HANGS-AT-END): Cooper's
+  live re-test of the empty-file fix hit a new symptom — the render
+  reached "Rendering question 1 of 1 — answer (16s / 16s)", progress bar
+  full, then hung forever; the recorder's onstop never fired in the
+  owner's phone browser. Fixed: requestData() before stop(), a guarded
+  stop(), an 8s finalize fallback that settles from the chunks that
+  arrived, a hard overall deadline (video length + 30s) so the page never
+  hangs silently, live diagnostics in the progress line (chunks, KB,
+  recorder state), and video-only recording when there is no voice (a
+  silent audio track appears to stall the muxer in that browser). Harness
+  7/7 pass; live phone-browser re-test still pending with Cooper.
 - No headless browser on the build machine, so the render was verified in a
   stubbed-DOM harness (`/tmp/test-one-studio-web.js` pattern), not in real
   Chrome. Open `index.html` in Chrome/Firefox and press Preview to check it.
