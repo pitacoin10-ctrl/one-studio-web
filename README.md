@@ -26,9 +26,9 @@ python3 -m http.server 8000
   never raw formulas; bond options spoken as names (C-C → carbon-carbon,
   Cl-Cl → chlorine-chlorine, O-O → oxygen-oxygen, F-F → fluorine-fluorine).
 - **Render in browser** — canvas frames + voice, joined into a downloadable
-  video (WebCodecs MP4 if available, else MediaRecorder WebM). 1080×1920
-  vertical, question card, options, countdown, correct-answer highlight.
-  Progress shown during render; render time measured and reported.
+  video (MediaRecorder WebM). 1080×1920 vertical, question card, options,
+  countdown, correct-answer highlight. Progress shown during render; render
+  time measured and reported.
 - **Preview** — play the rendered video in the page before download.
 
 ## Files
@@ -54,6 +54,16 @@ python3 -m http.server 8000
   machine; a 10-question video takes roughly 2.5–3 minutes. Real-browser
   numbers (Chrome, with a Gemini key) are still to be measured by Cooper.
 - WebM only (MediaRecorder). No MP4 in v1 — the browser has no MP4 muxer.
+- 2026-12-09 phone-browser fix (FIX-WEB-RENDER-EMPTY-FILE): Cooper's live
+  test on the owner's phone in-app browser (1 question, silent, ~16s)
+  rendered a 0-byte file that the app reported as "Video ready". Cause:
+  the render canvas was detached from the document, so the browser
+  captured no frames and the encoder emitted no chunks. Fixed: canvas
+  attached to the DOM while recording, warm-up frame, AudioContext
+  resume (video-only + wall clock if suspended), wider mimeType
+  fallbacks, 4-second no-data watchdog, and an empty-blob guard that
+  rejects instead of reporting success. Harness 4/4 pass; live
+  phone-browser re-test still pending with Cooper.
 - No headless browser on the build machine, so the render was verified in a
   stubbed-DOM harness (`/tmp/test-one-studio-web.js` pattern), not in real
   Chrome. Open `index.html` in Chrome/Firefox and press Preview to check it.

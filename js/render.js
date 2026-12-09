@@ -5,7 +5,12 @@
    WebCodecs MP4 is NOT produced in v1: VideoEncoder can encode frames,
    but there is no MP4 muxer in the browser, so an .mp4 file cannot be
    assembled without one. See getRenderInfo() / the bridge REPORT.
-   No key = silent track; picture and timing still render. */
+   No key = silent track; picture and timing still render.
+   2026-12-09 fix (FIX-WEB-RENDER-EMPTY-FILE): the render canvas is
+   attached to the document while recording — Android in-app browsers
+   capture nothing from a detached canvas, which produced a 0-byte
+   file reported as success. Empty blobs are now rejected, never
+   reported as a good video; see the watchdog + guards in renderVideo. */
 
 (function () {
   'use strict';

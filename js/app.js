@@ -228,10 +228,16 @@
     dl.hidden = false;
     var mb = (result.blob.size / 1048576).toFixed(2);
     var voiceNote = Gemini.getKey() ? 'voice: Gemini TTS' : 'voice: silent (no key set)';
+    var diagLine = 'Recorder: ' + (result.recorderMimeType || result.mimeType) +
+      ' · ' + (result.chunks || 0) + ' chunks' +
+      (result.bytesPerSecond ? ' · ' + (result.bytesPerSecond / 1024).toFixed(0) + ' KB/s' : '') +
+      ' · audio: ' + (result.audioTrack || 'silent') +
+      ' · clock: ' + (result.clock || 'audio');
     $('renderMeta').textContent =
       'Format: WebM (' + result.mimeType + ') · 1080×1920 · ' + questions.length + ' question' + (questions.length === 1 ? '' : 's') +
       '\nVideo length: ' + (result.durationMs / 1000).toFixed(1) + 's · rendered in ' + (result.renderMs / 1000).toFixed(1) + 's · file: ' + mb + ' MB' +
       '\n' + voiceNote + ' · template: ' + ui.template + ' · format: ' + ui.format +
+      '\n' + diagLine +
       '\nNote: MP4 via WebCodecs is not in v1 (no in-browser MP4 muxer) — WebM plays in Chrome/Firefox and converts freely.';
     setProgress(1, 'Done — play the preview, then download.');
   }
