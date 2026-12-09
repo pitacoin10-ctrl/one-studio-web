@@ -211,10 +211,19 @@
 
   function pickMimeType() {
     if (typeof MediaRecorder === 'undefined') return null;
+    // Order matters: opus audio first (best quality), then video-only
+    // WebM, then plain webm, then mp4 (some Android browsers only
+    // encode mp4). The old list stopped at 'video/webm' — on browsers
+    // that support none of the three, the recorder fell back to the
+    // browser default with no check, and on the phone's in-app browser
+    // that default produced 0 bytes.
     var candidates = [
       'video/webm;codecs=vp9,opus',
       'video/webm;codecs=vp8,opus',
-      'video/webm'
+      'video/webm;codecs=vp8',
+      'video/webm;codecs=vp9',
+      'video/webm',
+      'video/mp4'
     ];
     for (var i = 0; i < candidates.length; i++) {
       try {
@@ -262,30 +271,63 @@
       canvas.height = H;
       var ctx = canvas.getContext('2d');
 
+      // ANDROID FIX (2026-12-09): the render canvas must be in the
+      // document while recording. The old code kept it detached; desktop
+      // Chrome still feeds captureStream from a detached canvas, but
+      // Android WebView / in-app browsers only composite (and therefore
+      // only capture) a canvas that is attached — a detached canvas
+      // delivered zero frames, so the encoder emitted zero chunks and
+      // the file came out 0 bytes. Attach it small and nearly
+      // transparent in a corner; it is removed when the render ends.
+      // It also doubles as a live "recording" preview.
+      var canvasAttached = false;
+      function detachCanvas() {
+        if (canvasAttached && canvas.parentNode) canvas.parentNode.removeChild(canvas);
+        canvasAttached = false;
+      }
+      canvas.style.cssText = 'position:fixed;right:8px;bottom:8px;width:108px;height:192px;opacity:0.05;pointer-events:none;z-index:1';
+      if (document.body) { document.body.appendChild(canvas); canvasAttached = true; }
+
       var audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       var audioDest = audioCtx.createMediaStreamDestination();
       var videoStream = canvas.captureStream(30);
-      var combined = new MediaStream(
-        videoStream.getVideoTracks().concat(audioDest.stream.getAudioTracks()));
 
+      // The recorder is created in beginRecording(), after the
+      // AudioContext resume check: whether the context runs decides
+      // if the stream gets an audio track and which clock drives the
+      // timeline (see below).
       var mimeType = info.mimeType || '';
-      var recorder;
-      try {
-        recorder = new MediaRecorder(combined, mimeType ? { mimeType: mimeType, videoBitsPerSecond: 8000000 } : undefined);
-      } catch (e) { return reject(e); }
+      var recorder = null;
       var chunks = [];
-      recorder.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
-
-      // Diagnostics for the empty-file guard below. audioMode/clockMode
-      // are upgraded by the Android capture fix (Part 2); the guard only
-      // needs them to exist and be truthful.
+      var settled = false;
       var audioMode = 'silent';
       var clockMode = 'audio';
+      var startCtxTime = 0;
+      var wallStart = 0;
+      var watchdogTimer = null;
       function videoTrackState() {
         try {
           var tracks = videoStream.getVideoTracks();
           return tracks.length ? tracks[0].readyState : '(no video track)';
         } catch (e) { return '(unknown)'; }
+      }
+      // Single failure path: mark settled, detach the canvas, stop the
+      // recorder (its onstop then sees settled and stays quiet) and
+      // reject with a plain error.
+      function fail(err) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(watchdogTimer);
+        detachCanvas();
+        try { if (recorder && recorder.state !== 'inactive') recorder.stop(); } catch (e) { /* ignore */ }
+        reject(err);
+      }
+      // Timeline clock: the AudioContext clock when the context runs,
+      // the wall clock when it is suspended (a suspended context's
+      // currentTime never advances, which used to stall the render).
+      function elapsedNow() {
+        if (clockMode === 'audio') return Math.max(0, audioCtx.currentTime - startCtxTime);
+        return Math.max(0, (performance.now() - wallStart) / 1000);
       }
 
       // Build the timeline: per question, narration phase, countdown,
@@ -310,6 +352,7 @@
         t = entry.answer.start + answerSecs + 0.4; // small gap between questions
       });
       var totalSecs = t;
+      var hasVoice = timeline.some(function (e) { return e.narration.buffer || e.answer.buffer; });
 
       function playBuffer(buffer, when) {
         if (!buffer) return;
@@ -319,13 +362,103 @@
         src.start(when);
       }
 
-      var startCtxTime = audioCtx.currentTime + 0.25;
-      timeline.forEach(function (entry) {
-        playBuffer(entry.narration.buffer, startCtxTime + entry.narration.start);
-        playBuffer(entry.answer.buffer, startCtxTime + entry.answer.start);
-      });
+      // Resume the AudioContext, then start recording. The old code
+      // started the recorder immediately: in an in-app browser the
+      // context is often created suspended (it is built inside a
+      // promise, after the tap), so currentTime never advances and the
+      // silent audio track can stall the muxer. If the context will
+      // not run, record video-only and drive the timeline from the
+      // wall clock instead of the frozen audio clock.
+      function waitAudioRunning(timeoutMs) {
+        return new Promise(function (done) {
+          var deadline = Date.now() + timeoutMs;
+          try {
+            if (audioCtx.resume) audioCtx.resume().catch(function () { /* ignore */ });
+          } catch (e) { /* ignore */ }
+          (function check() {
+            if (audioCtx.state === 'running') return done(true);
+            if (Date.now() >= deadline) return done(false);
+            setTimeout(check, 100);
+          })();
+        });
+      }
 
-      recorder.onstop = function () {
+      function beginRecording() {
+        if (settled) return;
+        // Warm-up: draw the first frame and give the capture track a
+        // beat to go live before the recorder starts. A recorder
+        // started before the track produces frames can record nothing.
+        var f0 = frameAt(0);
+        drawFrame(ctx, tpl, {
+          question: f0.entry.question,
+          index: f0.entry.index,
+          total: questions.length,
+          topic: opts.topic || '',
+          phase: f0.phase,
+          countdownLeft: f0.countdownLeft,
+          countdownTotal: f0.countdownTotal
+        });
+        requestAnimationFrame(function () {
+          setTimeout(function () {
+            if (settled) return;
+            if (videoTrackState() !== 'live') {
+              return fail(new Error('The canvas video track is not live in this browser (' +
+                videoTrackState() + ') — there is nothing to record. ' +
+                'Try Chrome on Android or desktop Chrome.'));
+            }
+            var stream;
+            if (audioCtx.state === 'running') {
+              clockMode = 'audio';
+              audioMode = hasVoice ? 'voice' : 'silent';
+              startCtxTime = audioCtx.currentTime + 0.25;
+              stream = new MediaStream(
+                videoStream.getVideoTracks().concat(audioDest.stream.getAudioTracks()));
+              timeline.forEach(function (entry) {
+                playBuffer(entry.narration.buffer, startCtxTime + entry.narration.start);
+                playBuffer(entry.answer.buffer, startCtxTime + entry.answer.start);
+              });
+            } else {
+              // Suspended context: video-only, wall clock. Voice cannot
+              // play from a suspended context anyway, so nothing is lost.
+              clockMode = 'wall';
+              audioMode = 'silent (no audio track — AudioContext suspended)';
+              wallStart = performance.now();
+              stream = videoStream;
+            }
+            try {
+              recorder = new MediaRecorder(stream, mimeType ? { mimeType: mimeType, videoBitsPerSecond: 8000000 } : undefined);
+            } catch (e) { return fail(e); }
+            recorder.ondataavailable = function (e) {
+              if (e.data && e.data.size) {
+                if (!chunks.length) clearTimeout(watchdogTimer);
+                chunks.push(e.data);
+              }
+            };
+            recorder.onstop = handleStop;
+            recorder.onerror = function (e) { fail(new Error('Recorder error: ' + (e.error || e))); };
+            try { recorder.start(250); } catch (e) { return fail(e); }
+            // Watchdog: if the encoder emits nothing in the first 4
+            // seconds, fail fast with a plain error instead of waiting
+            // out the whole render for a 0-byte file.
+            watchdogTimer = setTimeout(function () {
+              if (!chunks.length) fail(new Error(
+                'No video data arrived in the first 4 seconds — this browser is not ' +
+                'recording the canvas. (mimeType: ' + (recorder.mimeType || mimeType || '(none)') +
+                ', video track: ' + videoTrackState() + '). ' +
+                'Try Chrome on Android or desktop Chrome.'));
+            }, 4000);
+            requestAnimationFrame(tick);
+          }, 250);
+        });
+      }
+
+      waitAudioRunning(1000).then(beginRecording);
+
+      function handleStop() {
+        if (settled) return;
+        settled = true;
+        clearTimeout(watchdogTimer);
+        detachCanvas();
         var totalBytes = 0;
         chunks.forEach(function (c) { totalBytes += c.size; });
         var blob = new Blob(chunks, { type: mimeType.split(';')[0] || 'video/webm' });
@@ -362,8 +495,7 @@
           audioTrack: audioMode,
           clock: clockMode
         });
-      };
-      recorder.onerror = function (e) { reject(new Error('Recorder error: ' + (e.error || e))); };
+      }
 
       function frameAt(elapsed) {
         for (var i = 0; i < timeline.length; i++) {
@@ -382,8 +514,7 @@
 
       var stopped = false;
       function tick() {
-        var elapsed = audioCtx.currentTime - startCtxTime;
-        if (elapsed < 0) elapsed = 0;
+        var elapsed = elapsedNow();
         var f = frameAt(elapsed);
         drawFrame(ctx, tpl, {
           question: f.entry.question,
@@ -407,8 +538,8 @@
         requestAnimationFrame(tick);
       }
 
-      recorder.start(250);
-      requestAnimationFrame(tick);
+      // Recording starts in beginRecording() (after the AudioContext
+      // resume check + warm-up frame), not here.
     });
   }
 
