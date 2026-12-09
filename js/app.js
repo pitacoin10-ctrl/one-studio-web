@@ -1,0 +1,458 @@
+/* One Studio Web v1 — app wiring.
+   Connects the New Video screen, the question bank and Settings to
+   bank.js / narration.js / gemini.js / render.js. Plain DOM, no framework. */
+
+(function () {
+  'use strict';
+
+  var Bank = window.OneStudioBank;
+  var N = window.OneStudioNarration;
+  var Gemini = window.OneStudioGemini;
+  var Render = window.OneStudioRender;
+
+  var SETTINGS_KEY = 'one-studio-web-ui-v1';
+
+  function $(id) { return document.getElementById(id); }
+
+  var ui = {
+    topic: 'All topics',
+    count: 10,
+    shuffle: false,
+    template: 'Default',
+    format: 'fast',
+    speakLetter: true,
+    speakNumber: false,
+    speakOptions: true,
+    thinkTime: 5
+  };
+
+  function loadUI() {
+    try {
+      var saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
+      Object.keys(ui).forEach(function (k) { if (saved[k] !== undefined) ui[k] = saved[k]; });
+    } catch (e) { /* ignore */ }
+  }
+  function saveUI() {
+    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(ui)); } catch (e) { /* ignore */ }
+  }
+
+  var toastTimer = null;
+  function toast(msg) {
+    var el = $('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.classList.remove('show'); }, 2600);
+  }
+
+  function setProgress(frac, text) {
+    $('renderBox').hidden = false;
+    $('renderBar').style.width = Math.round(Math.max(0, Math.min(1, frac)) * 100) + '%';
+    $('renderStatus').textContent = text;
+  }
+
+  /* ---------- pickers ---------- */
+
+  function closePickers(except) {
+    ['topicPicker', 'questionsPicker', 'templatePicker'].forEach(function (id) {
+      if (id !== except) $(id).hidden = true;
+    });
+  }
+
+  function renderTopicList() {
+    var list = $('topicList');
+    list.innerHTML = '';
+    var topics = ['All topics'].concat(Bank.topics());
+    topics.forEach(function (t) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'picker-item';
+      b.textContent = t;
+      b.setAttribute('aria-pressed', String(ui.topic === t));
+      b.addEventListener('click', function () {
+        ui.topic = t;
+        $('topicValue').textContent = t;
+        saveUI();
+        renderTopicList();
+        updateQuestionsRow();
+        closePickers();
+      });
+      list.appendChild(b);
+    });
+  }
+
+  function renderTemplateList() {
+    var list = $('templateList');
+    list.innerHTML = '';
+    Render.templateNames().forEach(function (name) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'picker-item';
+      b.textContent = 'Template: ' + name;
+      b.setAttribute('aria-pressed', String(ui.template === name));
+      b.addEventListener('click', function () {
+        ui.template = name;
+        $('templateValue').textContent = 'Template: ' + name;
+        saveUI();
+        renderTemplateList();
+        closePickers();
+      });
+      list.appendChild(b);
+    });
+  }
+
+  function updateQuestionsRow() {
+    var picked = Bank.pick(ui.count, ui.topic, false);
+    $('questionsValue').textContent = picked.length + ' selected · ' + Bank.count + ' in bank';
+  }
+
+  function renderQuestionList() {
+    var list = $('questionList');
+    list.innerHTML = '';
+    var picked = Bank.pick(ui.count, ui.topic, ui.shuffle);
+    if (!picked.length) {
+      list.innerHTML = '<p class="muted">No questions in the bank yet — load the sample set or import a CSV below.</p>';
+      return;
+    }
+    picked.forEach(function (q, i) {
+      var div = document.createElement('div');
+      div.className = 'bank-item';
+      var qEl = document.createElement('div');
+      qEl.className = 'q';
+      qEl.textContent = (i + 1) + '. ' + q.question;
+      var mEl = document.createElement('div');
+      mEl.className = 'meta';
+      mEl.textContent = 'A) ' + q.options[0] + '  ·  B) ' + q.options[1] + '  ·  C) ' + q.options[2] + '  ·  D) ' + q.options[3] + '  ·  Answer: ' + q.correct;
+      div.appendChild(qEl);
+      div.appendChild(mEl);
+      list.appendChild(div);
+    });
+  }
+
+  /* ---------- bank section ---------- */
+
+  function renderBank() {
+    $('bankSummary').textContent = Bank.count + ' question' + (Bank.count === 1 ? '' : 's') + ' in the bank.';
+    var list = $('bankList');
+    list.innerHTML = '';
+    Bank.all.slice(0, 50).forEach(function (q, i) {
+      var div = document.createElement('div');
+      div.className = 'bank-item';
+      var qEl = document.createElement('div');
+      qEl.className = 'q';
+      qEl.textContent = (i + 1) + '. ' + q.question;
+      var mEl = document.createElement('div');
+      mEl.className = 'meta';
+      mEl.textContent = (q.domain || q.certificate || '') + ' · Answer: ' + q.correct;
+      div.appendChild(qEl);
+      div.appendChild(mEl);
+      list.appendChild(div);
+    });
+    if (Bank.count > 50) {
+      var more = document.createElement('p');
+      more.className = 'muted';
+      more.textContent = '…and ' + (Bank.count - 50) + ' more.';
+      list.appendChild(more);
+    }
+    renderTopicList();
+    updateQuestionsRow();
+    renderQuestionList();
+  }
+
+  /* ---------- settings ---------- */
+
+  function fillSelects() {
+    var vs = $('voiceSelect');
+    Gemini.VOICES.forEach(function (v) {
+      var o = document.createElement('option');
+      o.value = v; o.textContent = v;
+      vs.appendChild(o);
+    });
+    vs.value = Gemini.getVoice();
+    var ms = $('modelSelect');
+    Gemini.MODELS.forEach(function (m) {
+      var o = document.createElement('option');
+      o.value = m; o.textContent = m;
+      ms.appendChild(o);
+    });
+    ms.value = Gemini.getModel();
+  }
+
+  /* ---------- voice ---------- */
+
+  function narrationSettings() {
+    return { speakNumber: ui.speakNumber, speakOptions: ui.speakOptions, speakLetter: ui.speakLetter };
+  }
+
+  // Synthesize narration + answer audio for each question.
+  // Returns [{ narration: AudioBuffer|null, answer: AudioBuffer|null }].
+  // Any failure falls back to silent for that clip and is reported.
+  function makeAudio(questions, audioCtx, onStep) {
+    var results = [];
+    var chain = Promise.resolve();
+    questions.forEach(function (q, qi) {
+      chain = chain.then(function () {
+        if (!Gemini.getKey()) { results.push({ narration: null, answer: null }); return; }
+        var nText = N.buildNarration(q, Object.assign({ index: qi }, narrationSettings()));
+        var aText = N.buildAnswerLine(q, narrationSettings());
+        if (onStep) onStep(qi, questions.length, 'Making voice for question ' + (qi + 1) + ' of ' + questions.length + '…');
+        return Gemini.synthesize(nText).then(function (blob) { return Gemini.decodeWav(blob, audioCtx); })
+          .then(function (buf) {
+            return Gemini.synthesize(aText).then(function (blob2) { return Gemini.decodeWav(blob2, audioCtx); })
+              .then(function (buf2) { results.push({ narration: buf, answer: buf2 }); })
+              .catch(function () { results.push({ narration: buf, answer: null }); });
+          })
+          .catch(function (err) {
+            console.warn('Voice failed for question ' + (qi + 1) + ':', err);
+            results.push({ narration: null, answer: null });
+          });
+      });
+    });
+    return chain.then(function () { return results; });
+  }
+
+  function showResult(result, questions) {
+    var url = URL.createObjectURL(result.blob);
+    var video = $('videoPreview');
+    video.src = url;
+    video.hidden = false;
+    var dl = $('downloadBtn');
+    dl.href = url;
+    dl.download = 'one-studio-video-' + questions.length + 'q.webm';
+    dl.hidden = false;
+    var mb = (result.blob.size / 1048576).toFixed(2);
+    var voiceNote = Gemini.getKey() ? 'voice: Gemini TTS' : 'voice: silent (no key set)';
+    $('renderMeta').textContent =
+      'Format: WebM (' + result.mimeType + ') · 1080×1920 · ' + questions.length + ' question' + (questions.length === 1 ? '' : 's') +
+      '\nVideo length: ' + (result.durationMs / 1000).toFixed(1) + 's · rendered in ' + (result.renderMs / 1000).toFixed(1) + 's · file: ' + mb + ' MB' +
+      '\n' + voiceNote + ' · template: ' + ui.template + ' · format: ' + ui.format +
+      '\nNote: MP4 via WebCodecs is not in v1 (no in-browser MP4 muxer) — WebM plays in Chrome/Firefox and converts freely.';
+    setProgress(1, 'Done — play the preview, then download.');
+  }
+
+  function runRender(questions, label) {
+    if (!questions.length) {
+      toast('No questions — load the sample set or import a CSV first.');
+      return Promise.resolve(null);
+    }
+    $('makeVideoBtn').disabled = true;
+    $('previewBtn').disabled = true;
+    $('downloadBtn').hidden = true;
+    $('videoPreview').hidden = true;
+    $('renderMeta').textContent = '';
+    var audioCtx = null;
+    var audio = null;
+    var voiceFailed = 0;
+    setProgress(0, label + ' — preparing…');
+    var prep = Promise.resolve();
+    if (Gemini.getKey()) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      prep = makeAudio(questions, audioCtx, function (qi, total, msg) {
+        setProgress((qi / total) * 0.3, msg);
+      }).then(function (a) {
+        audio = a;
+        voiceFailed = a.filter(function (x) { return !x.narration && !x.answer; }).length;
+      });
+    }
+    return prep.then(function () {
+      return Render.renderVideo({
+        questions: questions,
+        topic: $('videoTopic').value.trim() || ui.topic,
+        templateName: ui.template,
+        format: ui.format,
+        thinkTime: ui.thinkTime,
+        narrationSettings: narrationSettings(),
+        audio: audio,
+        onProgress: function (frac, status) { setProgress(0.3 + frac * 0.7, status); }
+      });
+    }).then(function (result) {
+      showResult(result, questions);
+      if (voiceFailed) toast('Voice failed for ' + voiceFailed + ' question(s) — those parts are silent.');
+      else toast('Video ready.');
+      return result;
+    }).catch(function (err) {
+      setProgress(0, 'Render failed: ' + err.message);
+      console.error(err);
+      return null;
+    }).finally(function () {
+      $('makeVideoBtn').disabled = false;
+      $('previewBtn').disabled = false;
+      if (audioCtx) audioCtx.close().catch(function () { /* ignore */ });
+    });
+  }
+
+  /* ---------- init ---------- */
+
+  function init() {
+    loadUI();
+    Bank.load();
+    if (!Bank.count) Bank.loadSample(); // first run: sample set so it works immediately
+
+    // New Video screen — restore UI state.
+    $('videoTopic').value = '';
+    $('topicValue').textContent = ui.topic;
+    $('templateValue').textContent = 'Template: ' + ui.template;
+    $('questionCount').value = ui.count;
+    $('shuffleQuestions').checked = ui.shuffle;
+    $('thinkTime').value = ui.thinkTime;
+    $('swSpeakLetter').setAttribute('aria-checked', String(ui.speakLetter));
+    $('swSpeakNumber').setAttribute('aria-checked', String(ui.speakNumber));
+    $('swSpeakOptions').setAttribute('aria-checked', String(ui.speakOptions));
+    document.querySelectorAll('[data-format]').forEach(function (b) {
+      b.setAttribute('aria-pressed', String(b.getAttribute('data-format') === ui.format));
+    });
+
+    $('topicRow').addEventListener('click', function () {
+      var p = $('topicPicker');
+      var willShow = p.hidden;
+      closePickers();
+      p.hidden = !willShow;
+      if (willShow) renderTopicList();
+    });
+    $('questionsRow').addEventListener('click', function () {
+      var p = $('questionsPicker');
+      var willShow = p.hidden;
+      closePickers();
+      p.hidden = !willShow;
+      if (willShow) renderQuestionList();
+    });
+    $('templateRow').addEventListener('click', function () {
+      var p = $('templatePicker');
+      var willShow = p.hidden;
+      closePickers();
+      p.hidden = !willShow;
+      if (willShow) renderTemplateList();
+    });
+
+    $('questionCount').addEventListener('change', function () {
+      ui.count = Math.max(1, Math.min(50, parseInt($('questionCount').value, 10) || 10));
+      $('questionCount').value = ui.count;
+      saveUI(); updateQuestionsRow(); renderQuestionList();
+    });
+    $('shuffleQuestions').addEventListener('change', function () {
+      ui.shuffle = $('shuffleQuestions').checked;
+      saveUI(); renderQuestionList();
+    });
+
+    $('moreToggle').addEventListener('click', function () {
+      var panel = $('morePanel');
+      var open = !panel.classList.contains('open');
+      panel.classList.toggle('open', open);
+      $('moreToggle').setAttribute('aria-expanded', String(open));
+    });
+
+    document.querySelectorAll('[data-format]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        ui.format = b.getAttribute('data-format');
+        document.querySelectorAll('[data-format]').forEach(function (x) {
+          x.setAttribute('aria-pressed', String(x === b));
+        });
+        saveUI();
+      });
+    });
+
+    function bindSwitch(id, key) {
+      $(id).addEventListener('click', function () {
+        ui[key] = !ui[key];
+        $(id).setAttribute('aria-checked', String(ui[key]));
+        saveUI();
+      });
+    }
+    bindSwitch('swSpeakLetter', 'speakLetter');
+    bindSwitch('swSpeakNumber', 'speakNumber');
+    bindSwitch('swSpeakOptions', 'speakOptions');
+
+    $('thinkTime').addEventListener('change', function () {
+      ui.thinkTime = Math.max(2, Math.min(15, parseInt($('thinkTime').value, 10) || 5));
+      $('thinkTime').value = ui.thinkTime;
+      saveUI();
+    });
+
+    $('voiceCheckBtn').addEventListener('click', function () {
+      var out = $('voiceCheckResult');
+      if (!Gemini.getKey()) { out.textContent = 'No Gemini key set — add one in Settings to hear a voice check.'; return; }
+      out.textContent = 'Checking voice…';
+      Gemini.synthesize('Question 1. What is the chemical symbol of sodium? Option A: Na. The correct answer is A, Na.')
+        .then(function (blob) {
+          var url = URL.createObjectURL(blob);
+          var audio = new Audio(url);
+          audio.play().catch(function () { /* autoplay blocked */ });
+          out.textContent = 'Voice OK — playing a sample.';
+        })
+        .catch(function (err) { out.textContent = 'Voice check failed: ' + err.message; });
+    });
+
+    $('previewBtn').addEventListener('click', function () {
+      var picked = Bank.pick(1, ui.topic, ui.shuffle);
+      if (!picked.length) { toast('No questions — load the sample set or import a CSV first.'); return; }
+      runRender(picked, 'Preview');
+    });
+
+    $('makeVideoBtn').addEventListener('click', function () {
+      var picked = Bank.pick(ui.count, ui.topic, ui.shuffle);
+      runRender(picked, 'Making video');
+    });
+
+    // Bank section.
+    $('csvFile').addEventListener('change', function () {
+      var file = $('csvFile').files[0];
+      if (!file) return;
+      var reader = new FileReader();
+      reader.onload = function () {
+        var result = Bank.importCSVText(String(reader.result || ''));
+        if (result.questions.length) {
+          toast('Imported ' + result.questions.length + ' questions.' +
+            (result.errors.length ? ' ' + result.errors.length + ' row(s) skipped.' : ''));
+        } else {
+          toast('Import failed: ' + (result.errors[0] || 'no questions found.'));
+        }
+        renderBank();
+      };
+      reader.readAsText(file);
+      $('csvFile').value = '';
+    });
+    $('loadSampleBtn').addEventListener('click', function () {
+      Bank.loadSample();
+      renderBank();
+      toast('Sample set loaded — 10 Class 9 Chemistry questions.');
+    });
+    $('clearBankBtn').addEventListener('click', function () {
+      Bank.clear();
+      renderBank();
+      toast('Bank cleared.');
+    });
+    $('exportBankBtn').addEventListener('click', function () {
+      var blob = new Blob([Bank.questionsToCSV(Bank.all)], { type: 'text/csv' });
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'one-studio-bank.csv';
+      a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
+    });
+
+    // Settings.
+    fillSelects();
+    $('geminiKey').value = Gemini.getKey();
+    $('geminiKey').addEventListener('input', function () { Gemini.setKey($('geminiKey').value.trim()); });
+    $('voiceSelect').addEventListener('change', function () { Gemini.setVoice($('voiceSelect').value); });
+    $('modelSelect').addEventListener('change', function () { Gemini.setModel($('modelSelect').value); });
+    $('testKeyBtn').addEventListener('click', function () {
+      var out = $('testKeyResult');
+      out.textContent = 'Testing key…';
+      Gemini.testKey().then(function (r) { out.textContent = r.message; });
+    });
+
+    renderBank();
+    renderTemplateList();
+    var info = Render.getRenderInfo();
+    if (!info.mediaRecorder || !info.canvasCapture) {
+      setProgress(0, 'This browser cannot record video (needs MediaRecorder + canvas capture). Try Chrome or Firefox.');
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();

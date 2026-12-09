@@ -49,5 +49,11 @@ python3 -m http.server 8000
 - No Gemini key on the build machine, so the voice path is code-reviewed +
   request-shaped, not live-tested here; videos render with a silent track
   when no key is set, and the report says so plainly.
-- Render speed depends on the machine/browser; measured times are in the
-  bridge REPORT.
+- Render is real-time (canvas capture runs at 1x speed): a 1-question video
+  (~12.6s long) rendered in ~13.2s in the stubbed-DOM harness on the build
+  machine; a 10-question video takes roughly 2.5–3 minutes. Real-browser
+  numbers (Chrome, with a Gemini key) are still to be measured by Cooper.
+- WebM only (MediaRecorder). No MP4 in v1 — the browser has no MP4 muxer.
+- No headless browser on the build machine, so the render was verified in a
+  stubbed-DOM harness (`/tmp/test-one-studio-web.js` pattern), not in real
+  Chrome. Open `index.html` in Chrome/Firefox and press Preview to check it.
