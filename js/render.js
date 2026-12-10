@@ -1823,6 +1823,45 @@
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, W, H);
 
+    // Rich, NOT plain (owner order 2026-12-10 "Finance ka design
+    // SADA ni rkhna"): radial gold glow behind the top, a subtle dot
+    // pattern, and a decorative double gold frame with corner
+    // ornaments. All decoration stays low-alpha so the question and
+    // the number keep full contrast.
+    var glow = ctx.createRadialGradient(W / 2, 110, 40, W / 2, 110, 760);
+    glow.addColorStop(0, 'rgba(240,180,40,0.22)');
+    glow.addColorStop(1, 'rgba(240,180,40,0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, W, 900);
+    ctx.fillStyle = 'rgba(240,180,40,0.05)';
+    for (var dy = 240; dy < H - 200; dy += 110) {
+      for (var dx = 90; dx < W; dx += 110) {
+        ctx.beginPath();
+        ctx.arc(dx, dy, 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    // Double gold frame.
+    ctx.strokeStyle = 'rgba(240,180,40,0.55)';
+    ctx.lineWidth = 3;
+    roundRect(ctx, 28, 28, W - 56, H - 56, 28);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(240,180,40,0.25)';
+    ctx.lineWidth = 2;
+    roundRect(ctx, 44, 44, W - 88, H - 88, 20);
+    ctx.stroke();
+    // Corner ornaments: gold L-corners on the outer frame.
+    ctx.strokeStyle = FIN.gold;
+    ctx.lineWidth = 8;
+    var cl = 84, ci = 28;
+    [[ci, ci, 1, 1], [W - ci, ci, -1, 1], [ci, H - ci, 1, -1], [W - ci, H - ci, -1, -1]].forEach(function (c) {
+      ctx.beginPath();
+      ctx.moveTo(c[0] + c[2] * cl, c[1]);
+      ctx.lineTo(c[0], c[1]);
+      ctx.lineTo(c[0], c[1] + c[3] * cl);
+      ctx.stroke();
+    });
+
     // Top pill: "Sawal 1/8" / "Question 1/8" — gold pill, navy text.
     var pillText = F.pillLabel(state.index, state.total, state.lang);
     ctx.font = '800 44px system-ui, sans-serif';
@@ -1830,23 +1869,50 @@
     var pillH = 84;
     var pillX = (W - pillW) / 2;
     var pillY = 72;
-    ctx.fillStyle = FIN.gold;
+    // Richer pill: gold gradient + soft shadow.
+    var pillGrad = ctx.createLinearGradient(0, pillY, 0, pillY + pillH);
+    pillGrad.addColorStop(0, '#f7c948');
+    pillGrad.addColorStop(0.55, FIN.gold);
+    pillGrad.addColorStop(1, '#d99a06');
+    ctx.fillStyle = pillGrad;
+    ctx.shadowColor = 'rgba(0,0,0,0.40)';
+    ctx.shadowBlur = 24;
+    ctx.shadowOffsetY = 6;
     roundRect(ctx, pillX, pillY, pillW, pillH, pillH / 2);
     ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
     ctx.fillStyle = FIN.bg;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(pillText, W / 2, pillY + pillH / 2 + 2);
     ctx.textBaseline = 'alphabetic';
 
-    // Thin gold rule under the pill.
-    ctx.fillStyle = FIN.gold;
-    ctx.globalAlpha = 0.45;
-    ctx.fillRect(140, pillY + pillH + 36, W - 280, 3);
-    ctx.globalAlpha = 1;
+    // Progress dots for Q n/total under the pill (gold filled up to
+    // the current item, outlined after) — replaces the plain rule.
+    var dotN = Math.max(1, state.total || 1);
+    var dotGap = 30, dotR = 9;
+    var dotsW = dotN * dotGap - (dotGap - dotR * 2);
+    var dotX0 = (W - dotsW) / 2 + dotR;
+    var dotY = pillY + pillH + 42;
+    for (var di = 0; di < dotN; di++) {
+      var done = di < state.index + (state.phase === 'answer' ? 1 : 0);
+      ctx.beginPath();
+      ctx.arc(dotX0 + di * dotGap, dotY, dotR, 0, Math.PI * 2);
+      if (done) {
+        ctx.fillStyle = FIN.gold;
+        ctx.fill();
+      } else {
+        ctx.strokeStyle = 'rgba(240,180,40,0.55)';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+      }
+    }
 
     if (state.phase === 'question') {
-      // Question screen: big white question, centred.
+      // Question screen: big white question, centred, with a soft
+      // shadow for depth over the glow + a gold rule under the block.
       ctx.fillStyle = FIN.white;
       ctx.font = '700 76px system-ui, sans-serif';
       ctx.textAlign = 'center';
@@ -1854,24 +1920,56 @@
       var lineH = 100;
       var blockH = qLines.length * lineH;
       var startY = H / 2 - blockH / 2 + 40;
+      ctx.shadowColor = 'rgba(0,0,0,0.35)';
+      ctx.shadowBlur = 14;
+      ctx.shadowOffsetY = 4;
       qLines.forEach(function (line, i) {
         ctx.fillText(line, W / 2, startY + i * lineH);
       });
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetY = 0;
+      ctx.fillStyle = FIN.gold;
+      ctx.globalAlpha = 0.8;
+      ctx.fillRect(W / 2 - 110, startY + blockH + 44, 220, 5);
+      ctx.globalAlpha = 1;
     } else {
-      // Answer screen: HUGE gold number, reason line below.
+      // Answer screen: HUGE number in a gold-framed card, reason line
+      // below the card. The number gets a gold gradient + shadow.
+      var cardY = 560, cardH = 560;
+      ctx.fillStyle = 'rgba(255,255,255,0.06)';
+      ctx.strokeStyle = FIN.gold;
+      ctx.lineWidth = 4;
+      roundRect(ctx, 80, cardY, W - 160, cardH, 36);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(240,180,40,0.35)';
+      ctx.lineWidth = 2;
+      roundRect(ctx, 96, cardY + 16, W - 192, cardH - 32, 28);
+      ctx.stroke();
       var numSize = 220;
       ctx.font = '800 ' + numSize + 'px system-ui, sans-serif';
       while (numSize > 120 && ctx.measureText(item.number).width > W - 120) {
         numSize -= 10;
         ctx.font = '800 ' + numSize + 'px system-ui, sans-serif';
       }
-      ctx.fillStyle = FIN.gold;
+      var numGrad = ctx.createLinearGradient(0, cardY + 90, 0, cardY + 90 + numSize);
+      numGrad.addColorStop(0, '#ffe08a');
+      numGrad.addColorStop(0.55, FIN.gold);
+      numGrad.addColorStop(1, '#d99a06');
+      ctx.fillStyle = numGrad;
+      ctx.shadowColor = 'rgba(0,0,0,0.45)';
+      ctx.shadowBlur = 18;
+      ctx.shadowOffsetY = 6;
       ctx.textAlign = 'center';
       ctx.fillText(item.number, W / 2, H / 2 - 40);
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetY = 0;
       ctx.fillStyle = FIN.white;
       ctx.font = '600 54px system-ui, sans-serif';
       var rLines = wrapText(ctx, item.reason, W - 200);
-      var rStartY = H / 2 + 110;
+      var rStartY = cardY + cardH + 70;
       rLines.forEach(function (line, i) {
         ctx.fillText(line, W / 2, rStartY + i * 68);
       });
@@ -1885,6 +1983,10 @@
     ctx.globalAlpha = 1;
     ctx.font = '700 34px system-ui, sans-serif';
     ctx.textAlign = 'center';
+    var chW = ctx.measureText(channel).width;
+    ctx.fillStyle = FIN.gold;
+    ctx.fillText('◆', W / 2 - chW / 2 - 44, H - 84);
+    ctx.fillText('◆', W / 2 + chW / 2 + 44, H - 84);
     ctx.fillText(channel, W / 2, H - 84);
   }
 

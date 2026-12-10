@@ -42,6 +42,10 @@ python3 -m http.server 8000
   (editable field). Input is one `question | number | reason` line
   per item, per language set. Silent preview works without a key;
   with a Gemini key the voice reads question then answer+reason.
+  Design upgraded 2026-12-10 (owner: NOT plain): radial gold glow,
+  dot pattern, double gold frame with corner ornaments, gradient pill,
+  progress dots, gold-framed number card with a gradient number —
+  same navy/gold/white palette, same structure.
   This is the template only — the first video's 8 questions are a
   separate step; no questions are invented here.
 - **Voiced render (GitHub Actions)** — the browser preview is silent
