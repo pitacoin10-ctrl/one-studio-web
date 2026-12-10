@@ -117,6 +117,70 @@
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
   </section>
 
+  <!-- ============ Number Questions (Finance) ============ -->
+  <section class="card">
+    <h2>Number Questions (Finance)</h2>
+    <p class="muted">One video = 8–10 short questions, each a different topic.
+      Question → big number → one line reason. Two language sets, same
+      template: Urdu/Roman + rupees, and English + dollars.</p>
+
+    <p class="seg-label">Language set</p>
+    <div class="segmented" role="group" aria-label="Finance language">
+      <button type="button" aria-pressed="true" data-fin-lang="ur">Urdu · rupees</button>
+      <button type="button" aria-pressed="false" data-fin-lang="en">English · dollars</button>
+    </div>
+
+    <label class="field-label" for="finChannel">Channel name (footer on every screen)</label>
+    <input class="title-input" id="finChannel" type="text"
+           placeholder="e.g. One Studio" autocomplete="off" />
+
+    <label class="field-label" for="finItemsUr">Urdu set — one item per line</label>
+    <textarea class="title-input fin-textarea" id="finItemsUr" rows="8"
+      placeholder="Sawal | bara number | ek line wajah&#10;e.g. Pakistan mein ek litre petrol kitne ka hai? | 268 rupees | Tax aur import cost"></textarea>
+    <label class="field-label" for="finItemsEn">English set — one item per line</label>
+    <textarea class="title-input fin-textarea" id="finItemsEn" rows="8"
+      placeholder="Question | big number | one-line reason&#10;e.g. How much is one litre of petrol in Pakistan? | 268 rupees | Tax and import cost"></textarea>
+    <p class="hint">Format per line: <code>question | number | reason</code> — 8–10 lines.
+      Rate numbers (bank profit, tax, interest) must be verified before the
+      video — no guessing. The first video's questions are a separate step;
+      this is the template only.</p>
+    <p class="muted" id="finCount">0 items · Urdu set</p>
+
+    <div class="actions">
+      <button class="btn-preview" type="button" id="finPreviewBtn">Preview (first item)</button>
+      <button class="btn-make" type="button" id="finMakeBtn">Make Finance Video</button>
+    </div>
+
+    <div class="render" id="finRenderBox" hidden>
+      <div class="render-status" id="finRenderStatus" aria-live="polite">Ready.</div>
+      <div class="progress"><div class="progress-bar" id="finRenderBar" style="width:0%"></div></div>
+      <video id="finVideoPreview" controls playsinline hidden></video>
+      <div class="render-meta" id="finRenderMeta"></div>
+      <a class="btn-download" id="finDownloadBtn" hidden download="finance-video.webm">Download video</a>
+    </div>
+
+    <div class="fin-actions">
+      <h3>Voiced render (GitHub Actions)</h3>
+      <p class="muted">The browser preview is silent without a Gemini key.
+        For a voiced video, the key lives ONLY as a GitHub Actions secret
+        (<code>GEMINI_API_KEY</code>) in this repo — never in the browser,
+        never in chat. The page builds the dispatch payload below; dispatch
+        the <code>voiced-render</code> workflow with it and the video comes
+        back as a downloadable artifact.</p>
+      <textarea class="title-input fin-textarea" id="finPayload" rows="4" readonly
+        placeholder="Fill in the items above, then the dispatch payload appears here."></textarea>
+      <div class="bank-actions">
+        <button type="button" class="btn-ghost" id="finCopyPayloadBtn">Copy payload</button>
+        <a class="btn-ghost" id="finWorkflowLink" target="_blank" rel="noopener"
+           href="https://github.com/pitacoin10-ctrl/one-studio-web/actions/workflows/voiced-render.yml">Open workflow (dispatch)</a>
+      </div>
+      <p class="hint">Secret setup (owner, once): repo → Settings → Secrets and
+        variables → Actions → New repository secret → name
+        <code>GEMINI_API_KEY</code>, value = your Gemini API key. The workflow
+        reads it only as <code>${{ secrets.GEMINI_API_KEY }}</code>.</p>
+    </div>
+  </section>
+
   <!-- ============ Bank ============ -->
   <section class="card">
     <h2>Question bank</h2>
@@ -158,6 +222,7 @@
 <script src="js/narration.js"></script>
 <script src="js/gemini.js"></script>
 <script src="js/bank.js"></script>
+<script src="js/finance.js"></script>
 <script src="js/render.js"></script>
 <script src="js/app.js"></script>
 </body>

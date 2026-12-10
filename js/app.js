@@ -294,6 +294,201 @@
     });
   }
 
+  /* ---------- finance (Number Questions) ---------- */
+
+  var Fin = window.OneStudioFinance;
+
+  var finState = Fin.loadState();
+
+  function finActiveItems() {
+    var parsed = Fin.parseItems(finState.lang === 'en' ? finState.textEn : finState.textUr);
+    return parsed;
+  }
+
+  function finSaveState() {
+    finState.channel = $('finChannel').value;
+    finState.textUr = $('finItemsUr').value;
+    finState.textEn = $('finItemsEn').value;
+    Fin.saveState(finState);
+  }
+
+  function finUpdateCount() {
+    var parsed = finActiveItems();
+    var label = finState.lang === 'en' ? 'English set' : 'Urdu set';
+    $('finCount').textContent = parsed.items.length + ' item' + (parsed.items.length === 1 ? '' : 's') +
+      ' · ' + label +
+      (parsed.items.length < Fin.MIN_ITEMS ? ' — a video needs ' + Fin.MIN_ITEMS + '–' + Fin.MAX_ITEMS + ' items' : '') +
+      (parsed.errors.length ? ' · ' + parsed.errors[0] : '');
+    updateFinPayload();
+  }
+
+  // Dispatch payload for the GitHub Actions voiced render: the exact
+  // JSON the owner/Cooper pastes into the workflow_dispatch inputs.
+  // The key is NEVER in here — the workflow reads GEMINI_API_KEY from
+  // the repo secret at run time.
+  function buildFinPayload() {
+    var ur = Fin.parseItems(finState.textUr).items;
+    var en = Fin.parseItems(finState.textEn).items;
+    return {
+      version: 1,
+      channel: finState.channel || 'One Studio',
+      language: finState.lang,
+      itemsUr: ur,
+      itemsEn: en
+    };
+  }
+
+  function updateFinPayload() {
+    var el = $('finPayload');
+    if (!el) return;
+    var ur = Fin.parseItems(finState.textUr).items;
+    var en = Fin.parseItems(finState.textEn).items;
+    if (!ur.length && !en.length) { el.value = ''; return; }
+    el.value = JSON.stringify(buildFinPayload());
+  }
+
+  // Synthesize finance voice for each item: question, then answer+reason.
+  // Automation hook (GitHub Actions voiced render): when the page is
+  // driven headlessly, window.__financeAudio holds pre-made WAVs
+  // (base64) made with the repo secret — those are decoded instead of
+  // calling Gemini from the browser, so no key ever enters the page.
+  function makeFinanceAudio(items, lang, audioCtx, onStep) {
+    var results = [];
+    var injected = window.__financeAudio;
+    var chain = Promise.resolve();
+    items.forEach(function (item, ii) {
+      chain = chain.then(function () {
+        if (Array.isArray(injected) && injected[ii]) {
+          var qB64 = injected[ii].question;
+          var aB64 = injected[ii].answer;
+          var decode = function (b64) {
+            if (!b64) return Promise.resolve(null);
+            var binary = atob(b64);
+            var bytes = new Uint8Array(binary.length);
+            for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+            return audioCtx.decodeAudioData(bytes.buffer.slice(0));
+          };
+          return Promise.all([decode(qB64), decode(aB64)]).then(function (bufs) {
+            results.push({ question: bufs[0], answer: bufs[1] });
+          }).catch(function () { results.push({ question: null, answer: null }); });
+        }
+        if (!Gemini.getKey()) { results.push({ question: null, answer: null }); return; }
+        var qText = Fin.questionSpeech(item, lang, ii);
+        var aText = Fin.answerSpeech(item, lang);
+        if (onStep) onStep(ii, items.length, 'Making voice for number ' + (ii + 1) + ' of ' + items.length + '…');
+        return Gemini.synthesize(qText).then(function (blob) { return Gemini.decodeWav(blob, audioCtx); })
+          .then(function (buf) {
+            return Gemini.synthesize(aText).then(function (blob2) { return Gemini.decodeWav(blob2, audioCtx); })
+              .then(function (buf2) { results.push({ question: buf, answer: buf2 }); })
+              .catch(function () { results.push({ question: buf, answer: null }); });
+          })
+          .catch(function (err) {
+            console.warn('Voice failed for finance item ' + (ii + 1) + ':', err);
+            results.push({ question: null, answer: null });
+          });
+      });
+    });
+    return chain.then(function () { return results; });
+  }
+
+  function finSetProgress(frac, text) {
+    $('finRenderBox').hidden = false;
+    $('finRenderBar').style.width = Math.round(Math.max(0, Math.min(1, frac)) * 100) + '%';
+    $('finRenderStatus').textContent = text;
+  }
+
+  function showFinanceResult(result, items) {
+    if (!result.blob || !result.blob.size) {
+      finSetProgress(0, 'Render failed: the browser recorded an empty (0-byte) video file. Try Chrome on Android or desktop Chrome.');
+      return;
+    }
+    var url = URL.createObjectURL(result.blob);
+    var video = $('finVideoPreview');
+    video.src = url;
+    video.hidden = false;
+    var dl = $('finDownloadBtn');
+    dl.href = url;
+    dl.download = 'finance-video-' + items.length + 'q.webm';
+    dl.hidden = false;
+    var mb = (result.blob.size / 1048576).toFixed(2);
+    var voiceNote = Gemini.getKey() ? 'voice: Gemini TTS' : 'voice: silent (no key set)';
+    var diagLine = 'Recorder: ' + (result.recorderMimeType || result.mimeType) +
+      ' · ' + (result.chunks || 0) + ' chunks' +
+      (result.bytesPerSecond ? ' · ' + (result.bytesPerSecond / 1024).toFixed(0) + ' KB/s' : '') +
+      ' · audio: ' + (result.audioTrack || 'silent') +
+      ' · clock: ' + (result.clock || 'audio') +
+      (result.finalizedBy && result.finalizedBy !== 'onstop' ? ' · finalized by ' + result.finalizedBy + ' (onstop did not fire)' : '');
+    $('finRenderMeta').textContent =
+      'Format: WebM (' + result.mimeType + ') · 1080×1920 · ' + items.length + ' number' + (items.length === 1 ? '' : 's') +
+      ' · language: ' + (finState.lang === 'en' ? 'English' : 'Urdu') +
+      '\nVideo length: ' + (result.durationMs / 1000).toFixed(1) + 's · rendered in ' + (result.renderMs / 1000).toFixed(1) + 's · file: ' + mb + ' MB' +
+      '\n' + voiceNote + ' · template: Finance (navy #0a2346 / gold #f0b428)' +
+      '\n' + diagLine;
+    finSetProgress(1, 'Done — play the preview, then download.');
+    // Automation hook: the GitHub Actions voiced render reads the
+    // finished blob from here instead of a download click.
+    window.__financeBlob = result.blob;
+    window.__financeRenderDone = {
+      ok: true,
+      items: items.length,
+      lang: finState.lang,
+      bytes: result.blob.size,
+      durationMs: result.durationMs,
+      finalizedBy: result.finalizedBy || 'onstop'
+    };
+  }
+
+  function runFinanceRender(items, label) {
+    if (!items.length) {
+      toast('No finance items — type 8–10 lines first.');
+      return Promise.resolve(null);
+    }
+    $('finMakeBtn').disabled = true;
+    $('finPreviewBtn').disabled = true;
+    $('finDownloadBtn').hidden = true;
+    $('finVideoPreview').hidden = true;
+    $('finRenderMeta').textContent = '';
+    window.__financeRenderDone = null;
+    window.__financeBlob = null;
+    var audioCtx = null;
+    var audio = null;
+    var voiceFailed = 0;
+    finSetProgress(0, label + ' — preparing…');
+    var prep = Promise.resolve();
+    if (Gemini.getKey() || Array.isArray(window.__financeAudio)) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      prep = makeFinanceAudio(items, finState.lang, audioCtx, function (ii, total, msg) {
+        finSetProgress((ii / total) * 0.3, msg);
+      }).then(function (a) {
+        audio = a;
+        voiceFailed = a.filter(function (x) { return !x.question && !x.answer; }).length;
+      });
+    }
+    return prep.then(function () {
+      return Render.renderFinanceVideo({
+        items: items,
+        lang: finState.lang,
+        channel: finState.channel || 'One Studio',
+        audio: audio,
+        onProgress: function (frac, status) { finSetProgress(0.3 + frac * 0.7, status); }
+      });
+    }).then(function (result) {
+      showFinanceResult(result, items);
+      if (voiceFailed) toast('Voice failed for ' + voiceFailed + ' item(s) — those parts are silent.');
+      else toast('Finance video ready.');
+      return result;
+    }).catch(function (err) {
+      finSetProgress(0, 'Render failed: ' + err.message);
+      window.__financeRenderDone = { ok: false, error: err.message };
+      console.error(err);
+      return null;
+    }).finally(function () {
+      $('finMakeBtn').disabled = false;
+      $('finPreviewBtn').disabled = false;
+      if (audioCtx) audioCtx.close().catch(function () { /* ignore */ });
+    });
+  }
+
   /* ---------- init ---------- */
 
   function init() {
@@ -454,6 +649,50 @@
       out.textContent = 'Testing key…';
       Gemini.testKey().then(function (r) { out.textContent = r.message; });
     });
+
+    // Finance (Number Questions).
+    $('finChannel').value = finState.channel || '';
+    $('finItemsUr').value = finState.textUr;
+    $('finItemsEn').value = finState.textEn;
+    document.querySelectorAll('[data-fin-lang]').forEach(function (b) {
+      b.setAttribute('aria-pressed', String(b.getAttribute('data-fin-lang') === finState.lang));
+      b.addEventListener('click', function () {
+        finState.lang = b.getAttribute('data-fin-lang');
+        document.querySelectorAll('[data-fin-lang]').forEach(function (x) {
+          x.setAttribute('aria-pressed', String(x === b));
+        });
+        finSaveState(); finUpdateCount();
+      });
+    });
+    ['finChannel', 'finItemsUr', 'finItemsEn'].forEach(function (id) {
+      $(id).addEventListener('input', function () { finSaveState(); finUpdateCount(); });
+    });
+    $('finPreviewBtn').addEventListener('click', function () {
+      var parsed = finActiveItems();
+      if (!parsed.items.length) { toast('No finance items — type 8–10 lines first.'); return; }
+      runFinanceRender(parsed.items.slice(0, 1), 'Preview');
+    });
+    $('finMakeBtn').addEventListener('click', function () {
+      var parsed = finActiveItems();
+      if (parsed.items.length < Fin.MIN_ITEMS) {
+        toast('A finance video needs ' + Fin.MIN_ITEMS + '–' + Fin.MAX_ITEMS + ' items — ' +
+          parsed.items.length + ' given. Add more lines first.');
+        return;
+      }
+      runFinanceRender(parsed.items, 'Making finance video');
+    });
+    $('finCopyPayloadBtn').addEventListener('click', function () {
+      var payload = $('finPayload').value;
+      if (!payload) { toast('Nothing to copy yet — fill in the items first.'); return; }
+      var done = function () { toast('Payload copied — paste it into the workflow dispatch.'); };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(payload).then(done, function () { toast('Copy failed — select the text manually.'); });
+      } else {
+        $('finPayload').select();
+        try { document.execCommand('copy'); done(); } catch (e) { toast('Copy failed — select the text manually.'); }
+      }
+    });
+    finUpdateCount();
 
     renderBank();
     renderTemplateList();

@@ -202,3 +202,15 @@ select.title-input { min-height: 48px; }
 @media (prefers-reduced-motion: reduce) {
   .switch, .switch::after, .toast, .more-toggle .chev, .progress-bar { transition: none; }
 }
+
+/* Finance (Number Questions) — navy/gold section accents follow the
+   finance template (navy #0a2346, gold #f0b428); layout reuses the
+   existing card / segmented / button styles. */
+.fin-textarea {
+  width: 100%; min-height: 140px; resize: vertical;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 13.5px; line-height: 1.55;
+}
+.fin-actions { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 14px; }
+.fin-actions h3 { margin: 0 0 8px; color: var(--ink); font-size: 16px; }
+.fin-actions code { font-size: 12.5px; }

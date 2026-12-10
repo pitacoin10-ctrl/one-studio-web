@@ -662,6 +662,398 @@
     });
   }
 
+  /* ---------- finance "Number Questions" ---------- */
+
+  // Finance template (PLAN-FINANCE-NUMBER-WEB.md): navy bg #0a2346,
+  // gold #f0b428 accents, white text. Same 1080x1920 canvas.
+  // state: { item, index, total, lang ('ur'|'en'), phase: 'question'|'answer', channel }
+  var FIN = { bg: '#0a2346', bg2: '#071a36', gold: '#f0b428', white: '#ffffff' };
+
+  function drawFinanceFrame(ctx, state) {
+    var item = state.item;
+    var F = window.OneStudioFinance;
+    // Background: navy gradient.
+    var grad = ctx.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, FIN.bg);
+    grad.addColorStop(1, FIN.bg2);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+
+    // Top pill: "Sawal 1/8" / "Question 1/8" — gold pill, navy text.
+    var pillText = F.pillLabel(state.index, state.total, state.lang);
+    ctx.font = '800 44px system-ui, sans-serif';
+    var pillW = ctx.measureText(pillText).width + 90;
+    var pillH = 84;
+    var pillX = (W - pillW) / 2;
+    var pillY = 72;
+    ctx.fillStyle = FIN.gold;
+    roundRect(ctx, pillX, pillY, pillW, pillH, pillH / 2);
+    ctx.fill();
+    ctx.fillStyle = FIN.bg;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(pillText, W / 2, pillY + pillH / 2 + 2);
+    ctx.textBaseline = 'alphabetic';
+
+    // Thin gold rule under the pill.
+    ctx.fillStyle = FIN.gold;
+    ctx.globalAlpha = 0.45;
+    ctx.fillRect(140, pillY + pillH + 36, W - 280, 3);
+    ctx.globalAlpha = 1;
+
+    if (state.phase === 'question') {
+      // Question screen: big white question, centred.
+      ctx.fillStyle = FIN.white;
+      ctx.font = '700 76px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      var qLines = wrapText(ctx, item.question, W - 200);
+      var lineH = 100;
+      var blockH = qLines.length * lineH;
+      var startY = H / 2 - blockH / 2 + 40;
+      qLines.forEach(function (line, i) {
+        ctx.fillText(line, W / 2, startY + i * lineH);
+      });
+    } else {
+      // Answer screen: HUGE gold number, reason line below.
+      var numSize = 220;
+      ctx.font = '800 ' + numSize + 'px system-ui, sans-serif';
+      while (numSize > 120 && ctx.measureText(item.number).width > W - 120) {
+        numSize -= 10;
+        ctx.font = '800 ' + numSize + 'px system-ui, sans-serif';
+      }
+      ctx.fillStyle = FIN.gold;
+      ctx.textAlign = 'center';
+      ctx.fillText(item.number, W / 2, H / 2 - 40);
+      ctx.fillStyle = FIN.white;
+      ctx.font = '600 54px system-ui, sans-serif';
+      var rLines = wrapText(ctx, item.reason, W - 200);
+      var rStartY = H / 2 + 110;
+      rLines.forEach(function (line, i) {
+        ctx.fillText(line, W / 2, rStartY + i * 68);
+      });
+    }
+
+    // Footer: channel name on every screen.
+    var channel = (state.channel || '').trim() || 'One Studio';
+    ctx.fillStyle = FIN.gold;
+    ctx.globalAlpha = 0.45;
+    ctx.fillRect(140, H - 150, W - 280, 2);
+    ctx.globalAlpha = 1;
+    ctx.font = '700 34px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(channel, W / 2, H - 84);
+  }
+
+  // Finance render — same recorder machinery and FIX2 guards as
+  // renderVideo (requestData before stop, guarded stop, 8s finalize
+  // fallback, hard overall deadline, live diagnostics, video-only
+  // when there is no voice), applied to the finance timeline:
+  // per item, a question phase then an answer phase.
+  // opts: { items, lang ('ur'|'en'), channel,
+  //   audio: [ { question: AudioBuffer|null, answer: AudioBuffer|null } ],
+  //   onProgress(fraction, statusText) }
+  // Resolves the same shape as renderVideo.
+  function renderFinanceVideo(opts) {
+    return new Promise(function (resolve, reject) {
+      var info = getRenderInfo();
+      if (!info.mediaRecorder) return reject(new Error('MediaRecorder is not available in this browser.'));
+      if (!info.canvasCapture) return reject(new Error('Canvas captureStream is not available in this browser.'));
+      var items = opts.items || [];
+      if (!items.length) return reject(new Error('No finance items to render.'));
+      var lang = opts.lang === 'en' ? 'en' : 'ur';
+      var channel = opts.channel || '';
+      var startedAt = performance.now();
+      var F = window.OneStudioFinance;
+
+      var canvas = document.createElement('canvas');
+      canvas.width = W;
+      canvas.height = H;
+      var ctx = canvas.getContext('2d');
+
+      var canvasAttached = false;
+      function detachCanvas() {
+        if (canvasAttached && canvas.parentNode) canvas.parentNode.removeChild(canvas);
+        canvasAttached = false;
+      }
+      canvas.style.cssText = 'position:fixed;right:8px;bottom:8px;width:108px;height:192px;opacity:0.05;pointer-events:none;z-index:1';
+      if (document.body) { document.body.appendChild(canvas); canvasAttached = true; }
+
+      var audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      var audioDest = audioCtx.createMediaStreamDestination();
+      var videoStream = canvas.captureStream(30);
+      var mimeType = info.mimeType || '';
+      var recorder = null;
+      var chunks = [];
+      var settled = false;
+      var audioMode = 'silent';
+      var clockMode = 'audio';
+      var startCtxTime = 0;
+      var wallStart = 0;
+      var watchdogTimer = null;
+      var finalizeTimer = null;
+      var overallTimer = null;
+      var finalizing = false;
+      var FINALIZE_TIMEOUT_MS = 8000;
+      var OVERALL_DEADLINE_EXTRA_MS = 30000;
+      function videoTrackState() {
+        try {
+          var tracks = videoStream.getVideoTracks();
+          return tracks.length ? tracks[0].readyState : '(no video track)';
+        } catch (e) { return '(unknown)'; }
+      }
+      function fail(err) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(watchdogTimer);
+        clearTimeout(finalizeTimer);
+        clearTimeout(overallTimer);
+        detachCanvas();
+        try { if (recorder && recorder.state !== 'inactive') recorder.stop(); } catch (e) { /* ignore */ }
+        reject(err);
+      }
+      function elapsedNow() {
+        if (clockMode === 'audio') return Math.max(0, audioCtx.currentTime - startCtxTime);
+        return Math.max(0, (performance.now() - wallStart) / 1000);
+      }
+
+      var timeline = [];
+      var t = 0;
+      items.forEach(function (item, ii) {
+        var a = (opts.audio && opts.audio[ii]) || {};
+        var qText = F.questionSpeech(item, lang, ii);
+        var aText = F.answerSpeech(item, lang);
+        var qSecs = a.question ? a.question.duration : estimateSpeechSeconds(qText);
+        var aSecs = a.answer ? a.answer.duration : Math.max(3, estimateSpeechSeconds(aText));
+        var entry = {
+          item: item, index: ii,
+          question: { start: t, dur: qSecs, buffer: a.question || null },
+          answer: { start: t + qSecs, dur: aSecs, buffer: a.answer || null }
+        };
+        timeline.push(entry);
+        t = entry.answer.start + aSecs + 0.4;
+      });
+      var totalSecs = t;
+      var hasVoice = timeline.some(function (e) { return e.question.buffer || e.answer.buffer; });
+
+      function playBuffer(buffer, when) {
+        if (!buffer) return;
+        var src = audioCtx.createBufferSource();
+        src.buffer = buffer;
+        src.connect(audioDest);
+        src.start(when);
+      }
+
+      function waitAudioRunning(timeoutMs) {
+        return new Promise(function (done) {
+          var deadline = Date.now() + timeoutMs;
+          try {
+            if (audioCtx.resume) audioCtx.resume().catch(function () { /* ignore */ });
+          } catch (e) { /* ignore */ }
+          (function check() {
+            if (audioCtx.state === 'running') return done(true);
+            if (Date.now() >= deadline) return done(false);
+            setTimeout(check, 100);
+          })();
+        });
+      }
+
+      function beginRecording() {
+        if (settled) return;
+        drawFinanceFrame(ctx, {
+          item: timeline[0].item, index: 0, total: items.length,
+          lang: lang, phase: 'question', channel: channel
+        });
+        requestAnimationFrame(function () {
+          setTimeout(function () {
+            if (settled) return;
+            if (videoTrackState() !== 'live') {
+              return fail(new Error('The canvas video track is not live in this browser (' +
+                videoTrackState() + ') — there is nothing to record. ' +
+                'Try Chrome on Android or desktop Chrome.'));
+            }
+            var stream;
+            var useAudio = audioCtx.state === 'running' && hasVoice;
+            if (useAudio) {
+              clockMode = 'audio';
+              audioMode = 'voice';
+              startCtxTime = audioCtx.currentTime + 0.25;
+              stream = new MediaStream(
+                videoStream.getVideoTracks().concat(audioDest.stream.getAudioTracks()));
+              timeline.forEach(function (entry) {
+                playBuffer(entry.question.buffer, startCtxTime + entry.question.start);
+                playBuffer(entry.answer.buffer, startCtxTime + entry.answer.start);
+              });
+            } else {
+              clockMode = 'wall';
+              audioMode = hasVoice
+                ? 'video-only — AudioContext suspended (voice could not play)'
+                : 'video-only — no voice (no key), audio track omitted';
+              wallStart = performance.now();
+              stream = videoStream;
+            }
+            try {
+              recorder = new MediaRecorder(stream, mimeType ? { mimeType: mimeType, videoBitsPerSecond: 8000000 } : undefined);
+            } catch (e) { return fail(e); }
+            recorder.ondataavailable = function (e) {
+              if (e.data && e.data.size) {
+                if (!chunks.length) clearTimeout(watchdogTimer);
+                chunks.push(e.data);
+              }
+            };
+            recorder.onstop = handleStop;
+            recorder.onerror = function (e) { fail(new Error('Recorder error: ' + (e.error || e))); };
+            try { recorder.start(250); } catch (e) { return fail(e); }
+            watchdogTimer = setTimeout(function () {
+              if (!chunks.length) fail(new Error(
+                'No video data arrived in the first 4 seconds — this browser is not ' +
+                'recording the canvas. (mimeType: ' + (recorder.mimeType || mimeType || '(none)') +
+                ', video track: ' + videoTrackState() + '). ' +
+                'Try Chrome on Android or desktop Chrome.'));
+            }, 4000);
+            requestAnimationFrame(tick);
+          }, 250);
+        });
+      }
+
+      overallTimer = setTimeout(function () {
+        if (!settled) fail(new Error(
+          'Render timed out — the recorder did not finish within ' +
+          Math.round(totalSecs + OVERALL_DEADLINE_EXTRA_MS / 1000) +
+          's for a ' + totalSecs.toFixed(1) + 's video. ' +
+          '(chunks: ' + chunks.length + ', recorder: ' +
+          (recorder ? recorder.state : '(none)') + ', audio: ' + audioMode + '). ' +
+          'Try Chrome on Android or desktop Chrome.'));
+      }, totalSecs * 1000 + OVERALL_DEADLINE_EXTRA_MS);
+      if (hasVoice) waitAudioRunning(1000).then(beginRecording);
+      else beginRecording();
+
+      function settleFromChunks(finalizedBy) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(watchdogTimer);
+        clearTimeout(finalizeTimer);
+        clearTimeout(overallTimer);
+        detachCanvas();
+        var totalBytes = 0;
+        chunks.forEach(function (c) { totalBytes += c.size; });
+        var blob = new Blob(chunks, { type: mimeType.split(';')[0] || 'video/webm' });
+        if (!chunks.length || !blob.size) {
+          return reject(new Error(
+            'This browser recorded 0 bytes of video — the render ran but the ' +
+            'encoder received no frames. (mimeType tried: ' + (mimeType || '(browser default)') +
+            ', actual: ' + ((recorder && recorder.mimeType) || '(none)') +
+            ', chunks: ' + chunks.length +
+            ', video track: ' + videoTrackState() +
+            ', audio: ' + audioMode + '). Try Chrome on Android or desktop Chrome.'));
+        }
+        if (blob.size < 1024 && totalSecs > 3) {
+          return reject(new Error(
+            'The recorded file is only ' + blob.size + ' bytes for a ' +
+            totalSecs.toFixed(1) + 's video — too small to be a real video, ' +
+            'so it was not offered as a download. (mimeType: ' +
+            ((recorder && recorder.mimeType) || mimeType || '(none)') + ', chunks: ' + chunks.length +
+            ', video track: ' + videoTrackState() + '). Try Chrome on Android or desktop Chrome.'));
+        }
+        resolve({
+          blob: blob,
+          mimeType: blob.type,
+          renderMs: performance.now() - startedAt,
+          durationMs: totalSecs * 1000,
+          format: 'webm',
+          chunks: chunks.length,
+          bytesPerSecond: Math.round(totalBytes / Math.max(1, totalSecs)),
+          recorderMimeType: (recorder && recorder.mimeType) || mimeType || '',
+          audioTrack: audioMode,
+          clock: clockMode,
+          finalizedBy: finalizedBy
+        });
+      }
+
+      function handleStop() { settleFromChunks('onstop'); }
+
+      function finalize() {
+        if (finalizing || settled) return;
+        finalizing = true;
+        try { if (recorder && recorder.requestData) recorder.requestData(); } catch (e) { /* ignore */ }
+        setTimeout(function () {
+          if (settled) return;
+          var threw = false;
+          try {
+            if (recorder && recorder.state !== 'inactive') recorder.stop();
+          } catch (e) { threw = true; }
+          if (threw) { settleFromChunks('stop-threw'); return; }
+          finalizeTimer = setTimeout(function () {
+            settleFromChunks('watchdog');
+          }, FINALIZE_TIMEOUT_MS);
+        }, 150);
+      }
+
+      function totalBytesSoFar() {
+        var b = 0;
+        chunks.forEach(function (c) { b += c.size; });
+        return b;
+      }
+      function diagText() {
+        return 'Recorder: ' + (recorder ? recorder.state : 'starting') +
+          ' · ' + chunks.length + ' chunks · ' + Math.round(totalBytesSoFar() / 1024) + ' KB' +
+          ' · audio: ' + audioMode;
+      }
+      function diagObject() {
+        return {
+          chunks: chunks.length,
+          bytes: totalBytesSoFar(),
+          recorderState: recorder ? recorder.state : 'starting',
+          audioMode: audioMode,
+          clockMode: clockMode
+        };
+      }
+
+      function frameAt(elapsed) {
+        for (var i = 0; i < timeline.length; i++) {
+          var e = timeline[i];
+          if (elapsed < e.answer.start) return { entry: e, phase: 'question' };
+          if (elapsed < e.answer.start + e.answer.dur) return { entry: e, phase: 'answer' };
+        }
+        var last = timeline[timeline.length - 1];
+        return { entry: last, phase: 'answer' };
+      }
+
+      var stopped = false;
+      function tick() {
+        var elapsed = elapsedNow();
+        var f = frameAt(elapsed);
+        drawFinanceFrame(ctx, {
+          item: f.entry.item, index: f.entry.index, total: items.length,
+          lang: lang, phase: f.phase, channel: channel
+        });
+        if (opts.onProgress) {
+          opts.onProgress(Math.min(1, elapsed / totalSecs),
+            'Rendering number ' + (f.entry.index + 1) + ' of ' + items.length +
+            ' — ' + f.phase + ' (' + Math.round(elapsed) + 's / ' + Math.round(totalSecs) + 's)' +
+            ' · ' + diagText(), diagObject());
+        }
+        if (elapsed >= totalSecs && !stopped) {
+          stopped = true;
+          setTimeout(finalize, 300);
+          return;
+        }
+        requestAnimationFrame(tick);
+      }
+    });
+  }
+
+  // Static preview frame of one finance item (data URL).
+  function previewFinanceFrameDataURL(item, lang, channel, phase) {
+    var canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    drawFinanceFrame(canvas.getContext('2d'), {
+      item: item, index: 0, total: 1, lang: lang || 'ur',
+      phase: phase || 'answer', channel: channel || ''
+    });
+    return canvas.toDataURL('image/png');
+  }
+
   // Static preview frame of one question (data URL) — used by the
   // Preview button's first paint before the 1-question video is ready.
   function previewFrameDataURL(question, templateName, topic) {
@@ -683,6 +1075,9 @@
     estimateSpeechSeconds: estimateSpeechSeconds,
     renderVideo: renderVideo,
     previewFrameDataURL: previewFrameDataURL,
-    drawFrame: drawFrame
+    drawFrame: drawFrame,
+    renderFinanceVideo: renderFinanceVideo,
+    drawFinanceFrame: drawFinanceFrame,
+    previewFinanceFrameDataURL: previewFinanceFrameDataURL
   };
 })();
