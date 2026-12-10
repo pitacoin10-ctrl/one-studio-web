@@ -19,6 +19,7 @@
     count: 10,
     shuffle: false,
     template: 'Default',
+    top100Title: 'Top 100 MCQs',
     format: 'fast',
     speakLetter: true,
     speakNumber: false,
@@ -95,10 +96,18 @@
         $('templateValue').textContent = 'Template: ' + name;
         saveUI();
         renderTemplateList();
+        updateTop100TitleRow();
         closePickers();
       });
       list.appendChild(b);
     });
+  }
+
+  // The Top 100 header title field only applies to the Top 100
+  // template — hidden for every other template.
+  function updateTop100TitleRow() {
+    var row = $('top100TitleRow');
+    if (row) row.hidden = ui.template !== 'Top 100';
   }
 
   function updateQuestionsRow() {
@@ -271,6 +280,7 @@
       return Render.renderVideo({
         questions: questions,
         topic: $('videoTopic').value.trim() || ui.topic,
+        title: ui.top100Title,
         templateName: ui.template,
         format: ui.format,
         thinkTime: ui.thinkTime,
@@ -498,6 +508,8 @@
 
     // New Video screen — restore UI state.
     $('videoTopic').value = '';
+    $('top100Title').value = ui.top100Title;
+    updateTop100TitleRow();
     $('topicValue').textContent = ui.topic;
     $('templateValue').textContent = 'Template: ' + ui.template;
     $('questionCount').value = ui.count;
@@ -533,9 +545,13 @@
     });
 
     $('questionCount').addEventListener('change', function () {
-      ui.count = Math.max(1, Math.min(50, parseInt($('questionCount').value, 10) || 10));
+      ui.count = Math.max(1, Math.min(100, parseInt($('questionCount').value, 10) || 10));
       $('questionCount').value = ui.count;
       saveUI(); updateQuestionsRow(); renderQuestionList();
+    });
+    $('top100Title').addEventListener('input', function () {
+      ui.top100Title = $('top100Title').value;
+      saveUI();
     });
     $('shuffleQuestions').addEventListener('change', function () {
       ui.shuffle = $('shuffleQuestions').checked;

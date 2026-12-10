@@ -62,6 +62,22 @@ python3 -m http.server 8000
      Actions — it was not run end-to-end on the build machine (no
      Chromium, no key there).
 
+## Top 100 long-list MCQ template (2026-12-10)
+
+- **"Top 100" template** — the long-list MCQ format of the owner's
+  "Top 100 Most Repeated Pakistan Study Questions" video (format only,
+  NOT its questions/content): one video of 50–100 questions, a
+  full-width header bar with an editable video title, a gold
+  "Q n/100" counter pill, a long-list progress bar, stacked options,
+  and the same FAST_GREEN correct-answer reveal as the other
+  templates. Question count now goes to 100 (was 50). Works with CSV
+  import and the existing bank; Urdu and English questions render
+  unchanged; narration uses the existing path. How it differs from the
+  other quiz templates: the header bar + counter + long-list progress
+  are structural, not just colours — the other templates show
+  "Question N of M" in a plain top bar and are built for ~10
+  questions, while Top 100 is built for a 50–100 question run.
+
 ## Files
 
 - `index.html` — the whole UI (New Video, Bank, Settings).

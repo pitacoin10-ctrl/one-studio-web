@@ -22,6 +22,13 @@
     <input class="title-input" id="videoTopic" type="text"
            placeholder="e.g. Class 9 Chemistry" autocomplete="off" />
 
+    <div id="top100TitleRow" hidden>
+      <label class="field-label" for="top100Title">Video title (header bar — Top 100 template)</label>
+      <input class="title-input" id="top100Title" type="text"
+             placeholder="e.g. Top 100 MCQs" autocomplete="off" />
+      <p class="hint">Shown on every screen of a Top 100 video. Pick up to 100 questions for a long list.</p>
+    </div>
+
     <div class="group">
       <button class="row" type="button" id="topicRow">
         <span class="texts">
@@ -56,7 +63,7 @@
     <div class="picker" id="questionsPicker" hidden>
       <div class="picker-title">Questions</div>
       <label class="field-label" for="questionCount">How many questions?</label>
-      <input class="title-input" id="questionCount" type="number" min="1" max="50" value="10" />
+      <input class="title-input" id="questionCount" type="number" min="1" max="100" value="10" />
       <label class="check-line"><input type="checkbox" id="shuffleQuestions" /> Shuffle order</label>
       <div class="picker-list" id="questionList"></div>
     </div>

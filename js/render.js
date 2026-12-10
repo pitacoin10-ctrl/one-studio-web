@@ -38,7 +38,8 @@
   // optStyle ('bar'|'pill'|'card'|'tile'|'diamond'|'list'|'chip'|'circle'),
   // timerStyle ('bar'|'ring'), bgStyle ('gradient'|'flat'|'radial'|
   // 'dots'|'stripes'|'split'|'waves'|'sunset'), look (null, or a fixed
-  // look name: 'bubble'|'kbc'|'comic'|'photocards'|'centred'|'ringtimer').
+  // look name: 'bubble'|'kbc'|'comic'|'photocards'|'centred'|'ringtimer'|
+  // 'top100').
   // bg2 omitted = derived with darker(bg, 0.82), the way the app's
   // renderer derives a preset's gradient bottom.
   var TEMPLATES = {
@@ -224,6 +225,23 @@
       optionBg: '#f2f4f9', optionBorder: '#c9d1e2', correct: '#2FBF71',
       wrong: '#9aa5bd', bar: '#1b2a5e',
       layout: 'grid', qStyle: 'bar', optStyle: 'bar', timerStyle: 'ring', bgStyle: 'gradient', look: 'ringtimer'
+    },
+    // ---- Top 100 long-list MCQ (ADDENDUM-WEB-TEMPLATE-TOP100-MCQ,
+    // 2026-12-10; format of the owner's "Top 100 Most Repeated
+    // Pakistan Study Questions" video — format only, NOT its
+    // questions/content). Exam-prep look: deep navy, gold counter
+    // pill, white question card, stacked options. The structure is
+    // what makes it different from the other quiz templates: a
+    // full-width header bar with the EDITABLE video title, a "Q n/100"
+    // counter pill, and a long-list progress bar — built for 50–100
+    // questions in one video. Answer reveal is the same FAST_GREEN
+    // correct highlight as every other template.
+    'Top 100': {
+      bg: '#0b1e3a', bg2: '#071426', card: '#ffffff', ink: '#0b1e3a', optInk: '#0b1e3a',
+      muted: '#9db4d0', accent: '#f0b428', accentInk: '#0b1e3a',
+      optionBg: '#f2f6fb', optionBorder: '#c9d6e6', correct: '#2FBF71',
+      wrong: '#9aa5bd', bar: '#f0b428',
+      layout: 'stack', qStyle: 'bar', optStyle: 'bar', timerStyle: 'bar', bgStyle: 'gradient', look: 'top100'
     }
   };
 
@@ -301,7 +319,8 @@
   /* ---------- one frame ---------- */
 
   // phase: 'question' | 'countdown' | 'answer'
-  // state: { question, index, total, topic, countdownLeft, countdownTotal }
+  // state: { question, index, total, topic, title, countdownLeft, countdownTotal }
+  // (title is the Top 100 header-bar title; other looks ignore it)
 
   function hexagonPath(ctx, x, y, w, h, cut) {
     ctx.beginPath();
@@ -842,6 +861,7 @@
       case 'photocards': drawPhotoCardsLook(ctx, tpl, state); break;
       case 'centred': drawCentredLook(ctx, tpl, state); break;
       case 'ringtimer': drawRingTimerLook(ctx, tpl, state); break;
+      case 'top100': drawTop100Look(ctx, tpl, state); break;
       default: drawBackground(ctx, tpl); drawTopBar(ctx, tpl, state); break;
     }
   }
@@ -1253,6 +1273,91 @@
     drawFooter(ctx, tpl, state);
   }
 
+  // Look 7 — "Top 100" long-list MCQ (ADDENDUM-WEB-TEMPLATE-TOP100-MCQ):
+  // exam-prep format for 50–100 questions in one video. A full-width
+  // header bar carries the EDITABLE video title (state.title, from the
+  // "Video title" field; falls back to the topic, then "Top 100 MCQs")
+  // and a gold "Q n/100" counter pill; a gold progress bar tracks the
+  // long list; the question sits in a white card with a gold stripe;
+  // options are stacked bars, and the answer phase highlights the
+  // correct option FAST_GREEN like every other template. Question and
+  // option text render exactly as given, so Urdu and English banks
+  // both work unchanged.
+  function drawTop100Look(ctx, tpl, state) {
+    var q = state.question;
+    drawBackground(ctx, tpl);
+    // Header bar: full-width darker navy band + gold bottom edge.
+    ctx.fillStyle = tpl.bg2;
+    ctx.fillRect(0, 0, W, 150);
+    ctx.fillStyle = tpl.accent;
+    ctx.fillRect(0, 150, W, 5);
+    // "Q n/100" counter pill (right) + title (left). Long titles are
+    // cut with an ellipsis so they never run into the pill.
+    var counterText = 'Q ' + (state.index + 1) + '/' + state.total;
+    ctx.font = '800 40px system-ui, sans-serif';
+    var pillW = ctx.measureText(counterText).width + 64;
+    var pillH = 76;
+    var pillX = W - 64 - pillW;
+    var pillY = (150 - pillH) / 2;
+    var title = (state.title || state.topic || 'Top 100 MCQs').trim() || 'Top 100 MCQs';
+    ctx.font = '700 46px system-ui, sans-serif';
+    var titleMax = pillX - 64 - 24;
+    var shown = title;
+    if (ctx.measureText(shown).width > titleMax) {
+      while (shown.length > 1 && ctx.measureText(shown + '…').width > titleMax) {
+        shown = shown.slice(0, -1);
+      }
+      shown += '…';
+    }
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(shown, 64, 78);
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = tpl.accent;
+    roundRect(ctx, pillX, pillY, pillW, pillH, pillH / 2);
+    ctx.fill();
+    ctx.fillStyle = tpl.accentInk;
+    ctx.font = '800 40px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(counterText, pillX + pillW / 2, pillY + pillH / 2 + 2);
+    ctx.textBaseline = 'alphabetic';
+    ctx.textAlign = 'left';
+    // Long-list progress bar under the header.
+    var frac = (state.index + (state.phase === 'answer' ? 1 : 0)) / Math.max(1, state.total);
+    ctx.fillStyle = 'rgba(255,255,255,0.18)';
+    roundRect(ctx, 64, 178, W - 128, 12, 6);
+    ctx.fill();
+    ctx.fillStyle = tpl.bar;
+    roundRect(ctx, 64, 178, (W - 128) * frac, 12, 6);
+    ctx.fill();
+    // Question card: white, gold left stripe.
+    ctx.font = '700 62px system-ui, sans-serif';
+    var qLines = wrapText(ctx, q.question, W - 112 - 96 - 24);
+    var cardY = 220, cardH = 120 + qLines.length * 78;
+    ctx.fillStyle = tpl.card;
+    ctx.shadowColor = 'rgba(0,0,0,0.30)';
+    ctx.shadowBlur = 30;
+    ctx.shadowOffsetY = 8;
+    roundRect(ctx, 56, cardY, W - 112, cardH, 36);
+    ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
+    ctx.fillStyle = tpl.accent;
+    ctx.fillRect(56, cardY + 24, 12, cardH - 48);
+    ctx.fillStyle = tpl.ink;
+    qLines.forEach(function (line, i) {
+      ctx.fillText(line, 104, cardY + 100 + i * 78);
+    });
+    var qBottom = cardY + cardH;
+    drawOptions(ctx, tpl, state, qBottom);
+    drawTimer(ctx, tpl, state);
+    drawAnswerLabel(ctx, tpl, state);
+    drawFooter(ctx, tpl, state);
+  }
+
   /* ---------- timing ---------- */
 
   function estimateSpeechSeconds(text) {
@@ -1460,6 +1565,7 @@
           index: f0.entry.index,
           total: questions.length,
           topic: opts.topic || '',
+          title: opts.title || '',
           phase: f0.phase,
           countdownLeft: f0.countdownLeft,
           countdownTotal: f0.countdownTotal
@@ -1676,6 +1782,7 @@
           index: f.entry.index,
           total: questions.length,
           topic: opts.topic || '',
+          title: opts.title || '',
           phase: f.phase,
           countdownLeft: f.countdownLeft,
           countdownTotal: f.countdownTotal
@@ -2093,12 +2200,13 @@
 
   // Static preview frame of one question (data URL) — used by the
   // Preview button's first paint before the 1-question video is ready.
+  // For the Top 100 look the topic doubles as the header title.
   function previewFrameDataURL(question, templateName, topic) {
     var canvas = document.createElement('canvas');
     canvas.width = W;
     canvas.height = H;
     drawFrame(canvas.getContext('2d'), template(templateName || 'Default'), {
-      question: question, index: 0, total: 1, topic: topic || '',
+      question: question, index: 0, total: 1, topic: topic || '', title: topic || '',
       phase: 'question', countdownLeft: 5, countdownTotal: 5
     });
     return canvas.toDataURL('image/png');
