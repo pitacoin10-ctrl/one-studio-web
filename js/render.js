@@ -27,26 +27,239 @@
   var W = 1080;
   var H = 1920;
 
+  // Template fields (web model): bg/bg2 (background gradient),
+  // card (question banner fill), ink (question text), optInk (option
+  // text — the app keeps questionText and optionText separate),
+  // muted (top bar / footer), accent (letter circle), accentInk,
+  // optionBg / optionBorder, correct (reveal fill — always FAST_GREEN
+  // #2FBF71 on the web, the app's standing correct colour), wrong,
+  // bar (progress bar), layout ('stack'|'grid'|'row'),
+  // qStyle ('bar'|'pill'|'bubble'|'card'|'ribbon'|'diamond'|'plain'|'frame'),
+  // optStyle ('bar'|'pill'|'card'|'tile'|'diamond'|'list'|'chip'|'circle'),
+  // timerStyle ('bar'|'ring'), bgStyle ('gradient'|'flat'|'radial'|
+  // 'dots'|'stripes'|'split'|'waves'|'sunset'), look (null, or a fixed
+  // look name: 'bubble'|'kbc'|'comic'|'photocards'|'centred'|'ringtimer').
+  // bg2 omitted = derived with darker(bg, 0.82), the way the app's
+  // renderer derives a preset's gradient bottom.
   var TEMPLATES = {
     'Default': {
       bg: '#f2f4f9', bg2: '#e3e8f2', card: '#ffffff', ink: '#182452',
+      optInk: '#182452',
       muted: '#68738f', accent: '#0f6e47', accentInk: '#ffffff',
       optionBg: '#f2f4f9', optionBorder: '#c9d1e2', correct: '#0f6e47',
-      wrong: '#9aa5bd', bar: '#1b2a5e'
+      wrong: '#9aa5bd', bar: '#1b2a5e',
+      layout: 'stack', qStyle: 'bar', optStyle: 'bar', timerStyle: 'ring', bgStyle: 'gradient', look: null
     },
     'Dark': {
       bg: '#141a29', bg2: '#1c2438', card: '#1c2438', ink: '#e9edf8',
+      optInk: '#e9edf8',
       muted: '#9aa5bd', accent: '#1a8a5c', accentInk: '#ffffff',
       optionBg: '#141a29', optionBorder: '#2c3650', correct: '#1a8a5c',
-      wrong: '#5b657f', bar: '#aebdf0'
+      wrong: '#5b657f', bar: '#aebdf0',
+      layout: 'stack', qStyle: 'bar', optStyle: 'bar', timerStyle: 'ring', bgStyle: 'gradient', look: null
     },
     'Green': {
       bg: '#e9f5ee', bg2: '#d3eadd', card: '#ffffff', ink: '#123524',
+      optInk: '#123524',
       muted: '#4c6b5a', accent: '#0f6e47', accentInk: '#ffffff',
       optionBg: '#eef7f1', optionBorder: '#b7d8c4', correct: '#0f6e47',
-      wrong: '#9aa5bd', bar: '#0f6e47'
+      wrong: '#9aa5bd', bar: '#0f6e47',
+      layout: 'stack', qStyle: 'bar', optStyle: 'bar', timerStyle: 'ring', bgStyle: 'gradient', look: null
+    },
+    // ---- App built-in presets (QuizTemplate.PRESETS, exact colours) ----
+    'QuizBlitz Red': {
+      bg: '#1E8AE0', card: '#E62117', ink: '#FFFFFF', optInk: '#1A2B4A',
+      muted: '#BFE0F7', accent: '#E62117', accentInk: '#FFFFFF',
+      optionBg: '#FFFFFF', optionBorder: 'transparent', correct: '#2FBF71',
+      wrong: '#9aa5bd', bar: '#FFC400',
+      layout: 'stack', qStyle: 'bar', optStyle: 'bar', timerStyle: 'bar', bgStyle: 'gradient', look: null
+    },
+    'Sunburst Cyan': {
+      bg: '#00B4D8', card: '#FF8500', ink: '#FFFFFF', optInk: '#1A2B4A',
+      muted: '#C2ECF5', accent: '#0077B6', accentInk: '#FFFFFF',
+      optionBg: '#FFD60A', optionBorder: 'transparent', correct: '#2FBF71',
+      wrong: '#9aa5bd', bar: '#FFC400',
+      layout: 'grid', qStyle: 'pill', optStyle: 'pill', timerStyle: 'bar', bgStyle: 'sunset', look: null
+    },
+    'Purple Pop': {
+      bg: '#7B2FBE', card: '#FFC400', ink: '#1A2B4A', optInk: '#1A2B4A',
+      muted: '#E3C9F5', accent: '#7B2FBE', accentInk: '#FFFFFF',
+      optionBg: '#FFFFFF', optionBorder: 'transparent', correct: '#2FBF71',
+      wrong: '#9aa5bd', bar: '#FF8500',
+      layout: 'stack', qStyle: 'bubble', optStyle: 'card', timerStyle: 'ring', bgStyle: 'radial', look: null
+    },
+    'Jungle Green': {
+      bg: '#2FBF71', card: '#FF9D00', ink: '#FFFFFF', optInk: '#1A2B4A',
+      muted: '#C8F0DA', accent: '#1E7A46', accentInk: '#FFFFFF',
+      optionBg: '#FFF59D', optionBorder: 'transparent', correct: '#2FBF71',
+      wrong: '#9aa5bd', bar: '#FFC400',
+      layout: 'row', qStyle: 'card', optStyle: 'tile', timerStyle: 'bar', bgStyle: 'waves', look: null
+    },
+    'Midnight Gold': {
+      bg: '#16265C', card: '#FFB020', ink: '#16265C', optInk: '#1A2B4A',
+      muted: '#AEBDF0', accent: '#16265C', accentInk: '#FFFFFF',
+      optionBg: '#FFFFFF', optionBorder: 'transparent', correct: '#2FBF71',
+      wrong: '#9aa5bd', bar: '#FFB020',
+      layout: 'stack', qStyle: 'ribbon', optStyle: 'diamond', timerStyle: 'ring', bgStyle: 'dots', look: null
+    },
+    'Dark Neon': {
+      bg: '#0F172A', bg2: '#0F172A', card: '#1E293B', ink: '#FFFFFF', optInk: '#FFFFFF',
+      muted: '#94A3B8', accent: '#22D3EE', accentInk: '#0F172A',
+      optionBg: '#334155', optionBorder: 'transparent', correct: '#2FBF71',
+      wrong: '#5b657f', bar: '#22D3EE',
+      layout: 'grid', qStyle: 'frame', optStyle: 'list', timerStyle: 'bar', bgStyle: 'flat', look: null
+    },
+    // Named 'Green — App preset' because the web already has a
+    // 'Green' template (kept unchanged) — same app colours.
+    'Green — App preset': {
+      bg: '#065F46', card: '#FFFFFF', ink: '#065F46', optInk: '#1A2B4A',
+      muted: '#A7F3D0', accent: '#16A34A', accentInk: '#FFFFFF',
+      optionBg: '#FFFFFF', optionBorder: 'transparent', correct: '#2FBF71',
+      wrong: '#9aa5bd', bar: '#16A34A',
+      layout: 'stack', qStyle: 'diamond', optStyle: 'chip', timerStyle: 'ring', bgStyle: 'stripes', look: null
+    },
+    'Sunset Red': {
+      bg: '#DC2626', card: '#7F1D1D', ink: '#FFFFFF', optInk: '#1A2B4A',
+      muted: '#FECACA', accent: '#DC2626', accentInk: '#FFFFFF',
+      optionBg: '#FFFFFF', optionBorder: 'transparent', correct: '#2FBF71',
+      wrong: '#9aa5bd', bar: '#FACC15',
+      layout: 'row', qStyle: 'plain', optStyle: 'circle', timerStyle: 'bar', bgStyle: 'split', look: null
+    },
+    // JV Purple: the app's JV Quiz colour preset (not a separate
+    // template there — ported here as a full template so it is pickable).
+    'JV Purple': {
+      bg: '#6B4E8E', card: '#4A2E6E', ink: '#FFFFFF', optInk: '#141414',
+      muted: '#D8C9EC', accent: '#DC2828', accentInk: '#FFFFFF',
+      optionBg: '#FFFFFF', optionBorder: 'transparent', correct: '#2FBF71',
+      wrong: '#9aa5bd', bar: '#FFC400',
+      layout: 'stack', qStyle: 'bar', optStyle: 'bar', timerStyle: 'bar', bgStyle: 'gradient', look: null
+    },
+    // ---- App fast palettes (QuizSlide.FAST_PALETTES, exact colours;
+    // the app rotates one per question — here each is a pickable template) ----
+    'Ocean Blue': {
+      bg: '#1E8AE0', bg2: '#0F63C0', card: '#FF9D00', ink: '#FFFFFF', optInk: '#1A2B4A',
+      muted: '#BFE0F7', accent: '#7B2FBE', accentInk: '#FFFFFF',
+      optionBg: '#FFC400', optionBorder: 'transparent', correct: '#2FBF71',
+      wrong: '#9aa5bd', bar: '#FFC46B',
+      layout: 'stack', qStyle: 'bar', optStyle: 'bar', timerStyle: 'ring', bgStyle: 'gradient', look: null
+    },
+    'Royal Violet': {
+      bg: '#8E24AA', bg2: '#5E1485', card: '#E91E63', ink: '#FFFFFF', optInk: '#1A2B4A',
+      muted: '#E9B8DC', accent: '#1A237E', accentInk: '#FFFFFF',
+      optionBg: '#FFE082', optionBorder: 'transparent', correct: '#2FBF71',
+      wrong: '#9aa5bd', bar: '#F48FB1',
+      layout: 'stack', qStyle: 'bar', optStyle: 'bar', timerStyle: 'ring', bgStyle: 'gradient', look: null
+    },
+    'Emerald Teal': {
+      bg: '#00897B', bg2: '#00695C', card: '#F57C00', ink: '#FFFFFF', optInk: '#1A2B4A',
+      muted: '#B2DFDB', accent: '#4A148C', accentInk: '#FFFFFF',
+      optionBg: '#FFF59D', optionBorder: 'transparent', correct: '#2FBF71',
+      wrong: '#9aa5bd', bar: '#FFCC80',
+      layout: 'stack', qStyle: 'bar', optStyle: 'bar', timerStyle: 'ring', bgStyle: 'gradient', look: null
+    },
+    'Crimson Blaze': {
+      bg: '#D32F2F', bg2: '#8E1616', card: '#F4511E', ink: '#FFFFFF', optInk: '#1A2B4A',
+      muted: '#FFCDD2', accent: '#004D40', accentInk: '#FFFFFF',
+      optionBg: '#C8E6C9', optionBorder: 'transparent', correct: '#2FBF71',
+      wrong: '#9aa5bd', bar: '#FFAB91',
+      layout: 'stack', qStyle: 'bar', optStyle: 'bar', timerStyle: 'ring', bgStyle: 'gradient', look: null
+    },
+    'Indigo Night': {
+      bg: '#3949AB', bg2: '#1A237E', card: '#7E57C2', ink: '#FFFFFF', optInk: '#1A2B4A',
+      muted: '#C5CAE9', accent: '#B71C1C', accentInk: '#FFFFFF',
+      optionBg: '#B3E5FC', optionBorder: 'transparent', correct: '#2FBF71',
+      wrong: '#9aa5bd', bar: '#B39DDB',
+      layout: 'stack', qStyle: 'bar', optStyle: 'bar', timerStyle: 'ring', bgStyle: 'gradient', look: null
+    },
+    'Amber Dusk': {
+      bg: '#F57F17', bg2: '#E65100', card: '#7B1FA2', ink: '#FFFFFF', optInk: '#1A2B4A',
+      muted: '#FFE0B2', accent: '#00695C', accentInk: '#FFFFFF',
+      optionBg: '#E1BEE7', optionBorder: 'transparent', correct: '#2FBF71',
+      wrong: '#9aa5bd', bar: '#CE93D8',
+      layout: 'stack', qStyle: 'bar', optStyle: 'bar', timerStyle: 'ring', bgStyle: 'gradient', look: null
+    },
+    // ---- App fixed looks (TemplateLayout BUBBLE / KBC / COMIC_POP /
+    // PHOTO_CARDS — their colours are fixed in the app, not templated) ----
+    'Bubble Circles': {
+      bg: '#EAF2FB', bg2: '#DCE8F7', card: '#FFFFFF', ink: '#1A2B4A', optInk: '#1A2B4A',
+      muted: '#68738f', accent: '#FB7185', accentInk: '#FFFFFF',
+      optionBg: '#FFFFFF', optionBorder: '#c9d1e2', correct: '#2FBF71',
+      wrong: '#9aa5bd', bar: '#FB7185',
+      layout: 'grid', qStyle: 'bubble', optStyle: 'circle', timerStyle: 'bar', bgStyle: 'gradient', look: 'bubble'
+    },
+    'KBC Diamond': {
+      bg: '#1E3A5F', bg2: '#050810', card: '#FBBF24', ink: '#0B1E3A', optInk: '#FFFFFF',
+      muted: '#9aa5bd', accent: '#FBBF24', accentInk: '#0B1E3A',
+      optionBg: '#0B1E3A', optionBorder: '#FBBF24', correct: '#2FBF71',
+      wrong: '#5b657f', bar: '#FBBF24',
+      layout: 'stack', qStyle: 'diamond', optStyle: 'diamond', timerStyle: 'bar', bgStyle: 'gradient', look: 'kbc'
+    },
+    'Comic Pop': {
+      bg: '#FACC15', bg2: '#EAB308', card: '#FFFFFF', ink: '#1A2B4A', optInk: '#1A2B4A',
+      muted: '#5b4a00', accent: '#EF4444', accentInk: '#FFFFFF',
+      optionBg: '#FFFFFF', optionBorder: '#000000', correct: '#2FBF71',
+      wrong: '#9aa5bd', bar: '#000000',
+      layout: 'grid', qStyle: 'bubble', optStyle: 'card', timerStyle: 'bar', bgStyle: 'flat', look: 'comic'
+    },
+    'Photo Cards': {
+      bg: '#FEF3C7', bg2: '#FDE68A', card: '#FFFFFF', ink: '#1A2B4A', optInk: '#1A2B4A',
+      muted: '#78716c', accent: '#16A34A', accentInk: '#FFFFFF',
+      optionBg: '#FFFFFF', optionBorder: '#d6c9a8', correct: '#2FBF71',
+      wrong: '#9aa5bd', bar: '#16A34A',
+      layout: 'grid', qStyle: 'plain', optStyle: 'card', timerStyle: 'bar', bgStyle: 'gradient', look: 'photocards'
+    },
+    // ---- App layouts CENTRED_CARD / RING_TIMER (ported as templates
+    // on the Default-like light theme — the app draws them on the
+    // template's own background) ----
+    'Centred Card': {
+      bg: '#f2f4f9', bg2: '#e3e8f2', card: '#ffffff', ink: '#182452', optInk: '#182452',
+      muted: '#68738f', accent: '#0f6e47', accentInk: '#ffffff',
+      optionBg: '#f2f4f9', optionBorder: '#c9d1e2', correct: '#2FBF71',
+      wrong: '#9aa5bd', bar: '#1b2a5e',
+      layout: 'grid', qStyle: 'card', optStyle: 'bar', timerStyle: 'ring', bgStyle: 'gradient', look: 'centred'
+    },
+    'Timer Ring': {
+      bg: '#f2f4f9', bg2: '#e3e8f2', card: '#ffffff', ink: '#182452', optInk: '#182452',
+      muted: '#68738f', accent: '#0f6e47', accentInk: '#ffffff',
+      optionBg: '#f2f4f9', optionBorder: '#c9d1e2', correct: '#2FBF71',
+      wrong: '#9aa5bd', bar: '#1b2a5e',
+      layout: 'grid', qStyle: 'bar', optStyle: 'bar', timerStyle: 'ring', bgStyle: 'gradient', look: 'ringtimer'
     }
   };
+
+  // Colour helpers: the app derives a preset's gradient bottom with
+  // darker() (x0.82) from the top colour — same here for templates
+  // that omit bg2.
+  function hexRgb(hex) {
+    var h = String(hex || '#000000').replace('#', '');
+    if (h.length === 3) h = h.split('').map(function (c) { return c + c; }).join('');
+    return {
+      r: parseInt(h.substr(0, 2), 16) || 0,
+      g: parseInt(h.substr(2, 2), 16) || 0,
+      b: parseInt(h.substr(4, 2), 16) || 0
+    };
+  }
+  function rgbHex(r, g, b) {
+    function c(v) { var s = Math.max(0, Math.min(255, Math.round(v))).toString(16); return s.length < 2 ? '0' + s : s; }
+    return '#' + c(r) + c(g) + c(b);
+  }
+  function darker(hex, f) {
+    var c = hexRgb(hex);
+    return rgbHex(c.r * f, c.g * f, c.b * f);
+  }
+  function lighter(hex, f) {
+    var c = hexRgb(hex);
+    return rgbHex(c.r + (255 - c.r) * f, c.g + (255 - c.g) * f, c.b + (255 - c.b) * f);
+  }
+  function luminance(hex) {
+    var c = hexRgb(hex);
+    return (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) / 255;
+  }
+  Object.keys(TEMPLATES).forEach(function (name) {
+    var t = TEMPLATES[name];
+    if (!t.bg2) t.bg2 = darker(t.bg, 0.82);
+    if (t.optInk === undefined) t.optInk = t.ink;
+  });
 
   var LETTERS = ['A', 'B', 'C', 'D'];
 
@@ -89,16 +302,126 @@
 
   // phase: 'question' | 'countdown' | 'answer'
   // state: { question, index, total, topic, countdownLeft, countdownTotal }
-  function drawFrame(ctx, tpl, state) {
-    var q = state.question;
-    // Background.
-    var grad = ctx.createLinearGradient(0, 0, 0, H);
-    grad.addColorStop(0, tpl.bg);
-    grad.addColorStop(1, tpl.bg2);
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, W, H);
 
-    // Top bar: topic + question number.
+  function hexagonPath(ctx, x, y, w, h, cut) {
+    ctx.beginPath();
+    ctx.moveTo(x + cut, y);
+    ctx.lineTo(x + w - cut, y);
+    ctx.lineTo(x + w, y + h / 2);
+    ctx.lineTo(x + w - cut, y + h);
+    ctx.lineTo(x + cut, y + h);
+    ctx.lineTo(x, y + h / 2);
+    ctx.closePath();
+  }
+
+  // White speech bubble: rounded rect + a tail triangle at the bottom.
+  function speechBubble(ctx, x, y, w, h, r, tailX) {
+    roundRect(ctx, x, y, w, h, r);
+    ctx.moveTo(tailX - 26, y + h - 4);
+    ctx.lineTo(tailX + 26, y + h - 4);
+    ctx.lineTo(tailX, y + h + 34);
+    ctx.closePath();
+  }
+
+  function halftoneDots(ctx, colour, spacing, radius) {
+    ctx.fillStyle = colour;
+    for (var yy = spacing / 2; yy < H; yy += spacing) {
+      for (var xx = spacing / 2; xx < W; xx += spacing) {
+        ctx.beginPath();
+        ctx.arc(xx, yy, radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  function drawBackground(ctx, tpl) {
+    var grad;
+    switch (tpl.bgStyle || 'gradient') {
+      case 'flat':
+        ctx.fillStyle = tpl.bg;
+        ctx.fillRect(0, 0, W, H);
+        break;
+      case 'radial':
+        grad = ctx.createRadialGradient(W / 2, H * 0.32, 60, W / 2, H * 0.32, H * 0.72);
+        grad.addColorStop(0, lighter(tpl.bg, 0.3));
+        grad.addColorStop(1, tpl.bg);
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, W, H);
+        break;
+      case 'dots':
+        ctx.fillStyle = tpl.bg;
+        ctx.fillRect(0, 0, W, H);
+        halftoneDots(ctx, luminance(tpl.bg) > 0.5 ? 'rgba(0,0,0,0.10)' : 'rgba(255,255,255,0.08)', 90, 7);
+        break;
+      case 'stripes': {
+        ctx.fillStyle = tpl.bg;
+        ctx.fillRect(0, 0, W, H);
+        ctx.fillStyle = tpl.bg2;
+        for (var sx = -H; sx < W; sx += 120) {
+          ctx.beginPath();
+          ctx.moveTo(sx, 0);
+          ctx.lineTo(sx + 60, 0);
+          ctx.lineTo(sx + 60 + H, H);
+          ctx.lineTo(sx + H, H);
+          ctx.closePath();
+          ctx.fill();
+        }
+        break;
+      }
+      case 'split':
+        ctx.fillStyle = tpl.bg;
+        ctx.fillRect(0, 0, W, H);
+        ctx.fillStyle = tpl.bg2;
+        ctx.beginPath();
+        ctx.moveTo(0, H);
+        ctx.lineTo(W, 0);
+        ctx.lineTo(W, H);
+        ctx.closePath();
+        ctx.fill();
+        break;
+      case 'waves': {
+        ctx.fillStyle = tpl.bg;
+        ctx.fillRect(0, 0, W, H);
+        ctx.fillStyle = tpl.bg2;
+        ctx.globalAlpha = 0.55;
+        for (var k = 0; k < 3; k++) {
+          var wy = 480 + k * 380;
+          ctx.beginPath();
+          ctx.moveTo(0, wy);
+          for (var wx = 0; wx <= W; wx += 135) {
+            ctx.quadraticCurveTo(wx + 67, wy - 70, wx + 135, wy);
+          }
+          ctx.lineTo(W, wy + 130);
+          ctx.lineTo(0, wy + 130);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+        break;
+      }
+      case 'sunset':
+        grad = ctx.createLinearGradient(0, 0, 0, H);
+        grad.addColorStop(0, tpl.bg);
+        grad.addColorStop(1, tpl.bg2);
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, W, H);
+        grad = ctx.createRadialGradient(W / 2, 0, 0, W / 2, 0, 950);
+        grad.addColorStop(0, 'rgba(255,180,80,0.4)');
+        grad.addColorStop(1, 'rgba(255,180,80,0)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, W, H);
+        break;
+      default: // gradient
+        grad = ctx.createLinearGradient(0, 0, 0, H);
+        grad.addColorStop(0, tpl.bg);
+        grad.addColorStop(1, tpl.bg2);
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, W, H);
+        break;
+    }
+  }
+
+  function drawTopBar(ctx, tpl, state) {
     ctx.fillStyle = tpl.muted;
     ctx.font = '600 34px system-ui, sans-serif';
     ctx.textAlign = 'left';
@@ -106,22 +429,677 @@
     ctx.fillText(state.topic || 'One Studio', 64, 96);
     ctx.textAlign = 'right';
     ctx.fillText('Question ' + (state.index + 1) + ' of ' + state.total, W - 64, 96);
+  }
 
-    // Progress bar (questions).
+  function drawProgress(ctx, tpl, state) {
     ctx.fillStyle = tpl.optionBorder;
     roundRect(ctx, 64, 128, W - 128, 12, 6);
     ctx.fill();
     ctx.fillStyle = tpl.bar;
     roundRect(ctx, 64, 128, (W - 128) * ((state.index + (state.phase === 'answer' ? 1 : 0)) / state.total), 12, 6);
     ctx.fill();
+  }
 
-    // Question card.
+  // Draws the question per tpl.qStyle. Returns the bottom Y of the
+  // question area. cardX/cardW are the shared content column.
+  function drawQuestion(ctx, tpl, state) {
+    var q = state.question;
     var cardX = 56, cardW = W - 112;
     ctx.font = '700 62px system-ui, sans-serif';
     var qLines = wrapText(ctx, q.question, cardW - 96);
-    var cardH = 120 + qLines.length * 78;
     var cardY = 190;
+    var cardH = 120 + qLines.length * 78;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    switch (tpl.qStyle || 'bar') {
+      case 'pill':
+        ctx.fillStyle = tpl.card;
+        roundRect(ctx, cardX, cardY, cardW, cardH, cardH / 2);
+        ctx.fill();
+        ctx.fillStyle = tpl.ink;
+        ctx.textAlign = 'center';
+        qLines.forEach(function (line, i) {
+          ctx.fillText(line, W / 2, cardY + 100 + i * 78);
+        });
+        ctx.textAlign = 'left';
+        return cardY + cardH;
+      case 'bubble':
+        ctx.fillStyle = '#ffffff';
+        speechBubble(ctx, cardX, cardY, cardW, cardH, 36, cardX + 180);
+        ctx.fill();
+        ctx.fillStyle = tpl.ink;
+        qLines.forEach(function (line, i) {
+          ctx.fillText(line, cardX + 48, cardY + 100 + i * 78);
+        });
+        return cardY + cardH + 34;
+      case 'card':
+        ctx.fillStyle = tpl.card;
+        ctx.shadowColor = 'rgba(24,36,82,0.18)';
+        ctx.shadowBlur = 30;
+        ctx.shadowOffsetY = 8;
+        roundRect(ctx, cardX, cardY, cardW, cardH + 14, 36);
+        ctx.fill();
+        ctx.shadowColor = 'transparent';
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetY = 0;
+        ctx.fillStyle = tpl.accent;
+        ctx.fillRect(cardX + 4, cardY + 4, cardW - 8, 14);
+        ctx.fillStyle = tpl.ink;
+        qLines.forEach(function (line, i) {
+          ctx.fillText(line, cardX + 48, cardY + 114 + i * 78);
+        });
+        return cardY + cardH + 14;
+      case 'ribbon': {
+        var darkerCard = darker(tpl.card, 0.7);
+        ctx.fillStyle = darkerCard;
+        ctx.beginPath();
+        ctx.moveTo(cardX, cardY + 26);
+        ctx.lineTo(cardX + 44, cardY + 26);
+        ctx.lineTo(cardX + 44, cardY + cardH - 26);
+        ctx.lineTo(cardX, cardY + cardH);
+        ctx.closePath();
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(cardX + cardW, cardY + 26);
+        ctx.lineTo(cardX + cardW - 44, cardY + 26);
+        ctx.lineTo(cardX + cardW - 44, cardY + cardH - 26);
+        ctx.lineTo(cardX + cardW, cardY + cardH);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = tpl.card;
+        hexagonPath(ctx, cardX + 22, cardY, cardW - 44, cardH, 44);
+        ctx.fill();
+        ctx.fillStyle = tpl.ink;
+        ctx.textAlign = 'center';
+        qLines.forEach(function (line, i) {
+          ctx.fillText(line, W / 2, cardY + 100 + i * 78);
+        });
+        ctx.textAlign = 'left';
+        return cardY + cardH;
+      }
+      case 'diamond':
+        ctx.fillStyle = tpl.card;
+        hexagonPath(ctx, cardX, cardY, cardW, cardH, 48);
+        ctx.fill();
+        ctx.strokeStyle = tpl.bar;
+        ctx.lineWidth = 4;
+        ctx.stroke();
+        ctx.fillStyle = tpl.ink;
+        ctx.textAlign = 'center';
+        qLines.forEach(function (line, i) {
+          ctx.fillText(line, W / 2, cardY + 100 + i * 78);
+        });
+        ctx.textAlign = 'left';
+        return cardY + cardH;
+      case 'plain': {
+        ctx.fillStyle = tpl.ink;
+        qLines.forEach(function (line, i) {
+          ctx.fillText(line, cardX + 48, cardY + 60 + i * 78);
+        });
+        var plainH = 60 + qLines.length * 78;
+        ctx.fillStyle = tpl.accent;
+        ctx.fillRect(cardX + 48, cardY + plainH + 10, 200, 8);
+        return cardY + plainH + 30;
+      }
+      case 'frame':
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 5;
+        roundRect(ctx, cardX, cardY, cardW, cardH, 28);
+        ctx.stroke();
+        ctx.fillStyle = tpl.ink;
+        qLines.forEach(function (line, i) {
+          ctx.fillText(line, cardX + 48, cardY + 100 + i * 78);
+        });
+        return cardY + cardH;
+      default: // bar — the v1 question card, unchanged
+        ctx.fillStyle = tpl.card;
+        ctx.shadowColor = 'rgba(24,36,82,0.18)';
+        ctx.shadowBlur = 30;
+        ctx.shadowOffsetY = 8;
+        roundRect(ctx, cardX, cardY, cardW, cardH, 36);
+        ctx.fill();
+        ctx.shadowColor = 'transparent';
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetY = 0;
+        ctx.fillStyle = tpl.ink;
+        qLines.forEach(function (line, i) {
+          ctx.fillText(line, cardX + 48, cardY + 100 + i * 78);
+        });
+        return cardY + cardH;
+    }
+  }
+
+  // Option rectangles for the template's layout. TILE and CIRCLE
+  // need a 2x2 grid to read, so they force grid whatever the layout
+  // says (the app's looks do the same).
+  function optionRects(tpl, qBottom) {
+    var cardX = 56, cardW = W - 112;
+    var layout = tpl.layout || 'stack';
+    if (tpl.optStyle === 'tile' || tpl.optStyle === 'circle') layout = 'grid';
+    var rects = [];
+    var i, x, y;
+    if (layout === 'grid') {
+      var gw = (cardW - 28) / 2, gh = 300, gg = 28;
+      for (i = 0; i < 4; i++) {
+        x = cardX + (i % 2) * (gw + gg);
+        y = qBottom + 48 + Math.floor(i / 2) * (gh + gg);
+        rects.push({ x: x, y: y, w: gw, h: gh });
+      }
+    } else if (layout === 'row') {
+      var rw = (cardW - 3 * 20) / 4, rh = 420;
+      for (i = 0; i < 4; i++) {
+        x = cardX + i * (rw + 20);
+        y = qBottom + 48;
+        rects.push({ x: x, y: y, w: rw, h: rh });
+      }
+    } else { // stack
+      var sh = tpl.optStyle === 'chip' ? 110 : 148;
+      var sg = tpl.optStyle === 'chip' ? 20 : 28;
+      for (i = 0; i < 4; i++) {
+        rects.push({ x: cardX, y: qBottom + 48 + i * (sh + sg), w: cardW, h: sh });
+      }
+    }
+    return rects;
+  }
+
+  function drawOptions(ctx, tpl, state, qBottom) {
+    var q = state.question;
+    var rects = optionRects(tpl, qBottom);
+    var layout = tpl.layout || 'stack';
+    if (tpl.optStyle === 'tile' || tpl.optStyle === 'circle') layout = 'grid';
+    q.options.forEach(function (opt, i) {
+      var r = rects[i];
+      if (layout === 'row') drawRowOption(ctx, tpl, state, opt, i, r);
+      else drawOption(ctx, tpl, state, opt, i, r);
+    });
+  }
+
+  // Narrow single-row option: letter badge on top, text below, centred.
+  function drawRowOption(ctx, tpl, state, opt, i, r) {
+    var q = state.question;
+    var isCorrect = LETTERS[i] === q.correct;
+    var fill = tpl.optionBg;
+    var textColor = tpl.optInk || tpl.ink;
+    if (state.phase === 'answer') {
+      if (isCorrect) { fill = tpl.correct; textColor = '#ffffff'; }
+      else { textColor = tpl.wrong; }
+    }
+    ctx.fillStyle = fill;
+    ctx.strokeStyle = tpl.optionBorder;
+    ctx.lineWidth = 3;
+    roundRect(ctx, r.x, r.y, r.w, r.h, 28);
+    ctx.fill();
+    if (tpl.optionBorder && tpl.optionBorder !== 'transparent') ctx.stroke();
+    var badgeFill = state.phase === 'answer' && isCorrect ? '#ffffff' : tpl.accent;
+    var badgeText = state.phase === 'answer' && isCorrect ? tpl.correct : (tpl.accentInk || '#ffffff');
+    ctx.fillStyle = badgeFill;
+    ctx.beginPath();
+    ctx.arc(r.x + r.w / 2, r.y + 62, 40, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = badgeText;
+    ctx.font = '800 48px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(LETTERS[i], r.x + r.w / 2, r.y + 64);
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = textColor;
+    ctx.font = '600 44px system-ui, sans-serif';
+    var oLines = wrapText(ctx, opt, r.w - 32);
+    var startY = r.y + 150;
+    oLines.slice(0, 5).forEach(function (line, li) {
+      ctx.fillText(line, r.x + r.w / 2, startY + li * 54);
+    });
+  }
+
+  function drawOption(ctx, tpl, state, opt, i, r) {
+    var q = state.question;
+    var isCorrect = LETTERS[i] === q.correct;
+    var fill = tpl.optionBg;
+    var border = tpl.optionBorder;
+    var textColor = tpl.optInk || tpl.ink;
+    if (state.phase === 'answer') {
+      if (isCorrect) { fill = tpl.correct; border = tpl.correct; textColor = '#ffffff'; }
+      else { textColor = tpl.wrong; }
+    }
+    var style = tpl.optStyle || 'bar';
+    ctx.textBaseline = 'alphabetic';
+
+    if (style === 'circle') {
+      var cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+      var rad = Math.min(r.w, r.h) / 2 - 6;
+      if (state.phase === 'answer' && !isCorrect) ctx.globalAlpha = 0.5;
+      ctx.fillStyle = fill;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = state.phase === 'answer' && isCorrect ? '#ffffff' : (tpl.accentInk || '#ffffff');
+      ctx.font = '800 72px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(LETTERS[i], cx, cy - 8);
+      ctx.fillStyle = textColor;
+      ctx.font = '600 44px system-ui, sans-serif';
+      var cLines = wrapText(ctx, opt, rad * 1.5);
+      var cStartY = cy + 52;
+      cLines.slice(0, 3).forEach(function (line, li) {
+        ctx.fillText(line, cx, cStartY + li * 52);
+      });
+      ctx.textAlign = 'left';
+      return;
+    }
+
+    if (style === 'tile') {
+      ctx.fillStyle = fill;
+      ctx.strokeStyle = border;
+      ctx.lineWidth = 3;
+      roundRect(ctx, r.x, r.y, r.w, r.h, 28);
+      ctx.fill();
+      if (border && border !== 'transparent') ctx.stroke();
+      var badgeFillT = state.phase === 'answer' && isCorrect ? '#ffffff' : tpl.accent;
+      var badgeTextT = state.phase === 'answer' && isCorrect ? tpl.correct : (tpl.accentInk || '#ffffff');
+      ctx.fillStyle = badgeFillT;
+      ctx.beginPath();
+      ctx.arc(r.x + r.w / 2, r.y + 76, 44, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = badgeTextT;
+      ctx.font = '800 52px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(LETTERS[i], r.x + r.w / 2, r.y + 78);
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillStyle = textColor;
+      ctx.font = '600 52px system-ui, sans-serif';
+      var tLines = wrapText(ctx, opt, r.w - 48);
+      var tStartY = r.y + 168;
+      tLines.slice(0, 3).forEach(function (line, li) {
+        ctx.fillText(line, r.x + r.w / 2, tStartY + li * 62);
+      });
+      ctx.textAlign = 'left';
+      return;
+    }
+
+    // Bar-family shapes: bar / pill / card / diamond / list / chip.
+    if (style === 'diamond') {
+      ctx.fillStyle = fill;
+      hexagonPath(ctx, r.x, r.y, r.w, r.h, 40);
+      ctx.fill();
+      ctx.strokeStyle = tpl.accent;
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = fill;
+      ctx.strokeStyle = border;
+      ctx.lineWidth = 3;
+      var radius = style === 'pill' ? r.h / 2 : 28;
+      roundRect(ctx, r.x, r.y, r.w, r.h, radius);
+      ctx.fill();
+      if (border && border !== 'transparent') ctx.stroke();
+      if (style === 'card') {
+        ctx.fillStyle = tpl.accent;
+        ctx.fillRect(r.x + 4, r.y + 4, r.w - 8, 12);
+      }
+      if (style === 'list') {
+        ctx.fillStyle = tpl.accent;
+        ctx.fillRect(r.x, r.y, 12, r.h);
+      }
+    }
+    var badgeFill = state.phase === 'answer' && isCorrect ? '#ffffff' : tpl.accent;
+    var badgeText = state.phase === 'answer' && isCorrect ? tpl.correct : (tpl.accentInk || '#ffffff');
+    var badgeR = style === 'chip' ? 34 : 44;
+    var badgeX = r.x + (style === 'list' ? 76 : 74);
+    ctx.fillStyle = badgeFill;
+    ctx.beginPath();
+    ctx.arc(badgeX, r.y + r.h / 2, badgeR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = badgeText;
+    ctx.font = '800 52px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(LETTERS[i], badgeX, r.y + r.h / 2 + 2);
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = textColor;
+    ctx.font = '600 54px system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    var textX = r.x + (style === 'list' ? 150 : 150);
+    var oLines = wrapText(ctx, opt, r.w - 220);
+    var startY = r.y + r.h / 2 - ((oLines.length - 1) * 32);
+    oLines.forEach(function (line, li) {
+      ctx.fillText(line, textX, startY + li * 64);
+    });
+  }
+
+  // Countdown phase: RING keeps the v1 ring overlay; BAR draws the
+  // app's thin bottom timer bar instead.
+  function drawTimer(ctx, tpl, state) {
+    if (state.phase !== 'countdown') return;
+    if ((tpl.timerStyle || 'ring') === 'bar') {
+      ctx.fillStyle = tpl.optionBorder && tpl.optionBorder !== 'transparent' ? tpl.optionBorder : 'rgba(0,0,0,0.25)';
+      roundRect(ctx, 64, H - 150, W - 128, 18, 9);
+      ctx.fill();
+      ctx.fillStyle = '#2FBF71';
+      roundRect(ctx, 64, H - 150, (W - 128) * (state.countdownLeft / Math.max(1, state.countdownTotal)), 18, 9);
+      ctx.fill();
+      return;
+    }
+    var cx = W / 2, cy = H - 260;
     ctx.fillStyle = tpl.card;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 110, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = tpl.accent;
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 110, -Math.PI / 2,
+      -Math.PI / 2 + Math.PI * 2 * (state.countdownLeft / Math.max(1, state.countdownTotal)));
+    ctx.stroke();
+    ctx.fillStyle = tpl.ink;
+    ctx.font = '800 110px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(Math.ceil(state.countdownLeft)), cx, cy + 4);
+    ctx.textBaseline = 'alphabetic';
+  }
+
+  function drawAnswerLabel(ctx, tpl, state) {
+    if (state.phase !== 'answer') return;
+    ctx.fillStyle = tpl.accent;
+    ctx.font = '800 44px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('Correct answer: ' + state.question.correct, W / 2, H - 180);
+  }
+
+  function drawFooter(ctx, tpl, state) {
+    ctx.fillStyle = tpl.muted;
+    ctx.font = '500 28px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('One Studio Web · free, in your browser', W / 2, H - 64);
+  }
+
+  function drawFrame(ctx, tpl, state) {
+    if (tpl.look) { drawLookFrame(ctx, tpl, state); return; }
+    drawBackground(ctx, tpl);
+    drawTopBar(ctx, tpl, state);
+    drawProgress(ctx, tpl, state);
+    var qBottom = drawQuestion(ctx, tpl, state);
+    drawOptions(ctx, tpl, state, qBottom);
+    drawTimer(ctx, tpl, state);
+    drawAnswerLabel(ctx, tpl, state);
+    drawFooter(ctx, tpl, state);
+  }
+
+  /* ---------- fixed looks (app TemplateLayout, fixed colours) ---------- */
+
+  function drawLookTop(ctx, tpl, state) {
+    drawTopBar(ctx, tpl, state);
+    drawProgress(ctx, tpl, state);
+  }
+
+  function drawLookFrame(ctx, tpl, state) {
+    switch (tpl.look) {
+      case 'bubble': drawBubbleLook(ctx, tpl, state); break;
+      case 'kbc': drawKbcLook(ctx, tpl, state); break;
+      case 'comic': drawComicLook(ctx, tpl, state); break;
+      case 'photocards': drawPhotoCardsLook(ctx, tpl, state); break;
+      case 'centred': drawCentredLook(ctx, tpl, state); break;
+      case 'ringtimer': drawRingTimerLook(ctx, tpl, state); break;
+      default: drawBackground(ctx, tpl); drawTopBar(ctx, tpl, state); break;
+    }
+  }
+
+  // Look A — "Bubble Circles": white speech bubble question, 4
+  // circles in 2x2 (coral / sky / amber / violet), letter + name
+  // inside. Reveal: correct circle FAST_GREEN, wrong ones dim.
+  function drawBubbleLook(ctx, tpl, state) {
+    var CIRCLE_COLOURS = ['#FB7185', '#38BDF8', '#FBBF24', '#A78BFA'];
+    var q = state.question;
+    drawBackground(ctx, tpl);
+    drawLookTop(ctx, tpl, state);
+    ctx.font = '700 62px system-ui, sans-serif';
+    var qLines = wrapText(ctx, q.question, W - 112 - 96);
+    var cardY = 190, cardH = 130 + qLines.length * 78;
+    ctx.fillStyle = '#ffffff';
+    speechBubble(ctx, 56, cardY, W - 112, cardH, 36, 236);
+    ctx.fill();
+    ctx.fillStyle = tpl.ink;
+    ctx.textAlign = 'left';
+    qLines.forEach(function (line, i) {
+      ctx.fillText(line, 104, cardY + 100 + i * 78);
+    });
+    var gw = (W - 112 - 28) / 2, gh = 300;
+    q.options.forEach(function (opt, i) {
+      var x = 56 + (i % 2) * (gw + 28);
+      var y = cardY + cardH + 34 + 48 + Math.floor(i / 2) * (gh + 28);
+      var cx = x + gw / 2, cy = y + gh / 2;
+      var isCorrect = LETTERS[i] === q.correct;
+      if (state.phase === 'answer' && !isCorrect) ctx.globalAlpha = 0.35;
+      ctx.fillStyle = state.phase === 'answer' && isCorrect ? '#2FBF71' : CIRCLE_COLOURS[i];
+      ctx.beginPath();
+      ctx.arc(cx, cy, 144, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 72px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(LETTERS[i], cx, cy - 8);
+      ctx.font = '600 44px system-ui, sans-serif';
+      var lines = wrapText(ctx, opt, 220);
+      lines.slice(0, 3).forEach(function (line, li) {
+        ctx.fillText(line, cx, cy + 52 + li * 52);
+      });
+      ctx.textAlign = 'left';
+    });
+    drawTimerBar(ctx, tpl, state);
+    drawAnswerLabel(ctx, tpl, state);
+    drawFooter(ctx, tpl, state);
+  }
+
+  // Standard bottom timer bar (used by the fixed looks in their
+  // countdown phase; the generic path uses drawTimer instead).
+  function drawTimerBar(ctx, tpl, state) {
+    if (state.phase !== 'countdown') return;
+    ctx.fillStyle = 'rgba(0,0,0,0.25)';
+    roundRect(ctx, 64, H - 150, W - 128, 18, 9);
+    ctx.fill();
+    ctx.fillStyle = '#2FBF71';
+    roundRect(ctx, 64, H - 150, (W - 128) * (state.countdownLeft / Math.max(1, state.countdownTotal)), 18, 9);
+    ctx.fill();
+  }
+
+  // Look B — "KBC Diamond": near-black radial bg, gold gradient bar
+  // with angled ends, dark navy frames with a gold border. Reveal:
+  // correct frame FAST_GREEN, wrong ones dim.
+  function drawKbcLook(ctx, tpl, state) {
+    var q = state.question;
+    var grad = ctx.createRadialGradient(W / 2, H * 0.4, 60, W / 2, H * 0.4, H * 0.7);
+    grad.addColorStop(0, '#1E3A5F');
+    grad.addColorStop(1, '#050810');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+    drawLookTop(ctx, tpl, state);
+    ctx.font = '700 62px system-ui, sans-serif';
+    var qLines = wrapText(ctx, q.question, W - 112 - 140);
+    var cardY = 190, cardH = 120 + qLines.length * 78;
+    var gold = ctx.createLinearGradient(56, 0, W - 56, 0);
+    gold.addColorStop(0, '#FBBF24');
+    gold.addColorStop(1, '#F59E0B');
+    ctx.fillStyle = gold;
+    hexagonPath(ctx, 56, cardY, W - 112, cardH, 48);
+    ctx.fill();
+    ctx.fillStyle = '#0B1E3A';
+    ctx.textAlign = 'center';
+    qLines.forEach(function (line, i) {
+      ctx.fillText(line, W / 2, cardY + 100 + i * 78);
+    });
+    ctx.textAlign = 'left';
+    q.options.forEach(function (opt, i) {
+      var y = cardY + cardH + 48 + i * 176;
+      var isCorrect = LETTERS[i] === q.correct;
+      if (state.phase === 'answer' && !isCorrect) ctx.globalAlpha = 0.5;
+      ctx.fillStyle = state.phase === 'answer' && isCorrect ? '#2FBF71' : '#0B1E3A';
+      hexagonPath(ctx, 56, y, W - 112, 148, 40);
+      ctx.fill();
+      ctx.strokeStyle = '#FBBF24';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#FBBF24';
+      ctx.font = '800 54px system-ui, sans-serif';
+      ctx.fillText(LETTERS[i] + ': ', 130, y + 96);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '600 54px system-ui, sans-serif';
+      var lines = wrapText(ctx, opt, W - 112 - 260);
+      var startY = y + 74 - ((lines.length - 1) * 32);
+      lines.forEach(function (line, li) {
+        ctx.fillText(line, 250, startY + li * 64);
+      });
+    });
+    drawTimerBar(ctx, tpl, state);
+    drawAnswerLabel(ctx, tpl, state);
+    drawFooter(ctx, tpl, state);
+  }
+
+  // Look F — "Comic Pop": bright yellow bg with halftone dots, white
+  // speech bubble (thick black border, offset shadow), white comic
+  // boxes with coloured offset shadows, black letter chips.
+  function drawComicLook(ctx, tpl, state) {
+    var SHADOWS = ['#EF4444', '#3B82F6', '#22C55E', '#A855F7'];
+    var q = state.question;
+    ctx.fillStyle = '#FACC15';
+    ctx.fillRect(0, 0, W, H);
+    halftoneDots(ctx, 'rgba(0,0,0,0.16)', 64, 5);
+    drawLookTop(ctx, tpl, state);
+    ctx.font = '700 62px system-ui, sans-serif';
+    var qLines = wrapText(ctx, q.question, W - 112 - 96);
+    var cardY = 190, cardH = 130 + qLines.length * 78;
+    ctx.fillStyle = '#000000';
+    speechBubble(ctx, 56 + 14, cardY + 14, W - 112, cardH, 36, 250);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    speechBubble(ctx, 56, cardY, W - 112, cardH, 36, 236);
+    ctx.fill();
+    ctx.strokeStyle = '#000000';
+    ctx.lineWidth = 6;
+    ctx.stroke();
+    ctx.fillStyle = tpl.ink;
+    ctx.textAlign = 'left';
+    qLines.forEach(function (line, i) {
+      ctx.fillText(line, 104, cardY + 100 + i * 78);
+    });
+    var gw = (W - 112 - 28) / 2, gh = 300;
+    q.options.forEach(function (opt, i) {
+      var x = 56 + (i % 2) * (gw + 28);
+      var y = cardY + cardH + 34 + 48 + Math.floor(i / 2) * (gh + 28);
+      var isCorrect = LETTERS[i] === q.correct;
+      ctx.fillStyle = SHADOWS[i];
+      roundRect(ctx, x + 10, y + 10, gw, gh, 28);
+      ctx.fill();
+      ctx.fillStyle = state.phase === 'answer' && isCorrect ? '#2FBF71' : '#ffffff';
+      roundRect(ctx, x, y, gw, gh, 28);
+      ctx.fill();
+      ctx.strokeStyle = '#000000';
+      ctx.lineWidth = 5;
+      ctx.stroke();
+      ctx.fillStyle = '#000000';
+      ctx.beginPath();
+      ctx.arc(x + gw - 66, y + gh / 2, 40, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 52px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(LETTERS[i], x + gw - 66, y + gh / 2 + 2);
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillStyle = tpl.ink;
+      ctx.font = '600 52px system-ui, sans-serif';
+      ctx.textAlign = 'left';
+      var lines = wrapText(ctx, opt, gw - 190);
+      var startY = y + gh / 2 - ((lines.length - 1) * 32);
+      lines.forEach(function (line, li) {
+        ctx.fillText(line, x + 40, startY + li * 64);
+      });
+    });
+    drawTimerBar(ctx, tpl, state);
+    drawAnswerLabel(ctx, tpl, state);
+    drawFooter(ctx, tpl, state);
+  }
+
+  // Look C — "Photo Cards": cream bg, plain bold question (no bar),
+  // 4 cards in 2x2: coloured scene panel on top, name + letter below.
+  function drawPhotoCardsLook(ctx, tpl, state) {
+    var SCENES = [
+      ['#4ADE80', '#16A34A'], ['#38BDF8', '#0284C7'],
+      ['#FB923C', '#EA580C'], ['#A78BFA', '#6D28D9']
+    ];
+    var q = state.question;
+    drawBackground(ctx, tpl);
+    drawLookTop(ctx, tpl, state);
+    ctx.font = '700 62px system-ui, sans-serif';
+    var qLines = wrapText(ctx, q.question, W - 112 - 96);
+    ctx.fillStyle = tpl.ink;
+    ctx.textAlign = 'left';
+    var qTop = 230;
+    qLines.forEach(function (line, i) {
+      ctx.fillText(line, 104, qTop + 60 + i * 78);
+    });
+    ctx.fillStyle = tpl.accent;
+    ctx.fillRect(104, qTop + 60 + qLines.length * 78 + 10, 200, 8);
+    var qBottom = qTop + 60 + qLines.length * 78 + 40;
+    var gw = (W - 112 - 28) / 2, gh = 330;
+    q.options.forEach(function (opt, i) {
+      var x = 56 + (i % 2) * (gw + 28);
+      var y = qBottom + 48 + Math.floor(i / 2) * (gh + 28);
+      var isCorrect = LETTERS[i] === q.correct;
+      if (state.phase === 'answer' && !isCorrect) ctx.globalAlpha = 0.5;
+      ctx.fillStyle = state.phase === 'answer' && isCorrect ? '#2FBF71' : '#ffffff';
+      roundRect(ctx, x, y, gw, gh, 28);
+      ctx.fill();
+      ctx.strokeStyle = tpl.optionBorder;
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      if (!(state.phase === 'answer' && isCorrect)) {
+        var sg = ctx.createLinearGradient(0, y, 0, y + 190);
+        sg.addColorStop(0, SCENES[i][0]);
+        sg.addColorStop(1, SCENES[i][1]);
+        ctx.fillStyle = sg;
+        ctx.fillRect(x + 4, y + 4, gw - 8, 190);
+        ctx.fillStyle = 'rgba(255,255,255,0.85)';
+        ctx.beginPath();
+        ctx.arc(x + gw - 60, y + 56, 30, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = state.phase === 'answer' && isCorrect ? '#ffffff' : tpl.ink;
+      ctx.font = '800 52px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(LETTERS[i], x + gw / 2, y + 258);
+      ctx.font = '600 50px system-ui, sans-serif';
+      var lines = wrapText(ctx, opt, gw - 48);
+      lines.slice(0, 2).forEach(function (line, li) {
+        ctx.fillText(line, x + gw / 2, y + 258 + 62 + li * 58);
+      });
+      ctx.textAlign = 'left';
+    });
+    drawTimerBar(ctx, tpl, state);
+    drawAnswerLabel(ctx, tpl, state);
+    drawFooter(ctx, tpl, state);
+  }
+
+  // Layout 5 — "Centred Card": white rounded card (~82% width),
+  // countdown bar on the card's top edge, question + 2x2 options
+  // inside the card on light-grey bars.
+  function drawCentredLook(ctx, tpl, state) {
+    var q = state.question;
+    drawBackground(ctx, tpl);
+    drawLookTop(ctx, tpl, state);
+    ctx.font = '700 60px system-ui, sans-serif';
+    var cardW = Math.round(W * 0.82);
+    var cardX = Math.round((W - cardW) / 2);
+    var qLines = wrapText(ctx, q.question, cardW - 96);
+    var qH = 100 + qLines.length * 72;
+    var optH = 148, optGap = 28;
+    var cardH = 90 + qH + 40 + 2 * optH + optGap + 60;
+    var cardY = 300;
+    ctx.fillStyle = '#ffffff';
     ctx.shadowColor = 'rgba(24,36,82,0.18)';
     ctx.shadowBlur = 30;
     ctx.shadowOffsetY = 8;
@@ -130,90 +1108,149 @@
     ctx.shadowColor = 'transparent';
     ctx.shadowBlur = 0;
     ctx.shadowOffsetY = 0;
+    // Countdown bar rides the card's top edge (countdown phase only).
+    ctx.fillStyle = '#e3e8f2';
+    roundRect(ctx, cardX + 20, cardY + 8, cardW - 40, 10, 5);
+    ctx.fill();
+    if (state.phase === 'countdown') {
+      ctx.fillStyle = '#2FBF71';
+      roundRect(ctx, cardX + 20, cardY + 8, (cardW - 40) * (state.countdownLeft / Math.max(1, state.countdownTotal)), 10, 5);
+      ctx.fill();
+    }
     ctx.fillStyle = tpl.ink;
     ctx.textAlign = 'left';
     qLines.forEach(function (line, i) {
-      ctx.fillText(line, cardX + 48, cardY + 100 + i * 78);
+      ctx.fillText(line, cardX + 48, cardY + 90 + 72 + i * 72);
     });
-
-    // Options.
-    var optY = cardY + cardH + 48;
-    var optH = 148;
-    var optGap = 28;
+    var ow = (cardW - 96 - optGap) / 2;
     q.options.forEach(function (opt, i) {
-      var y = optY + i * (optH + optGap);
+      var x = cardX + 48 + (i % 2) * (ow + optGap);
+      var y = cardY + 90 + qH + 40 + Math.floor(i / 2) * (optH + optGap);
       var isCorrect = LETTERS[i] === q.correct;
-      var fill = tpl.optionBg;
-      var border = tpl.optionBorder;
+      var fill = '#f2f4f9';
       var textColor = tpl.ink;
       if (state.phase === 'answer') {
-        if (isCorrect) { fill = tpl.correct; border = tpl.correct; textColor = '#ffffff'; }
-        else { fill = tpl.optionBg; textColor = tpl.wrong; }
+        if (isCorrect) { fill = '#2FBF71'; textColor = '#ffffff'; }
+        else { textColor = tpl.wrong; }
       }
       ctx.fillStyle = fill;
-      ctx.strokeStyle = border;
+      ctx.strokeStyle = '#c9d1e2';
       ctx.lineWidth = 3;
-      roundRect(ctx, cardX, y, cardW, optH, 28);
+      roundRect(ctx, x, y, ow, optH, 28);
       ctx.fill();
       ctx.stroke();
-      // Letter badge.
       var badgeFill = state.phase === 'answer' && isCorrect ? '#ffffff' : tpl.accent;
-      var badgeText = state.phase === 'answer' && isCorrect ? tpl.correct : '#ffffff';
+      var badgeText = state.phase === 'answer' && isCorrect ? '#2FBF71' : (tpl.accentInk || '#ffffff');
       ctx.fillStyle = badgeFill;
       ctx.beginPath();
-      ctx.arc(cardX + 74, y + optH / 2, 44, 0, Math.PI * 2);
+      ctx.arc(x + 62, y + optH / 2, 40, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = badgeText;
+      ctx.font = '800 48px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(LETTERS[i], x + 62, y + optH / 2 + 2);
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillStyle = textColor;
+      ctx.font = '600 48px system-ui, sans-serif';
+      ctx.textAlign = 'left';
+      var lines = wrapText(ctx, opt, ow - 150);
+      var startY = y + optH / 2 - ((lines.length - 1) * 30);
+      lines.forEach(function (line, li) {
+        ctx.fillText(line, x + 122, startY + li * 58);
+      });
+    });
+    drawAnswerLabel(ctx, tpl, state);
+    drawFooter(ctx, tpl, state);
+  }
+
+  // Layout 6 — "Timer Ring Centre": question bar on top, a BIG
+  // circular timer ring in the middle (seconds inside), options 2x2
+  // below the ring. The ring replaces the bottom timer bar.
+  function drawRingTimerLook(ctx, tpl, state) {
+    var q = state.question;
+    drawBackground(ctx, tpl);
+    drawLookTop(ctx, tpl, state);
+    ctx.font = '700 62px system-ui, sans-serif';
+    var qLines = wrapText(ctx, q.question, W - 112 - 96);
+    var cardY = 190, cardH = 120 + qLines.length * 78;
+    ctx.fillStyle = tpl.card;
+    ctx.shadowColor = 'rgba(24,36,82,0.18)';
+    ctx.shadowBlur = 30;
+    ctx.shadowOffsetY = 8;
+    roundRect(ctx, 56, cardY, W - 112, cardH, 36);
+    ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
+    ctx.fillStyle = tpl.ink;
+    ctx.textAlign = 'left';
+    qLines.forEach(function (line, i) {
+      ctx.fillText(line, 104, cardY + 100 + i * 78);
+    });
+    // Big ring in the middle.
+    var cx = W / 2, cy = cardY + cardH + 260;
+    ctx.strokeStyle = tpl.optionBorder && tpl.optionBorder !== 'transparent' ? tpl.optionBorder : '#c9d1e2';
+    ctx.lineWidth = 18;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 210, 0, Math.PI * 2);
+    ctx.stroke();
+    var frac = state.phase === 'countdown'
+      ? state.countdownLeft / Math.max(1, state.countdownTotal)
+      : (state.phase === 'answer' ? 1 : 1);
+    ctx.strokeStyle = '#2FBF71';
+    ctx.lineWidth = 18;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 210, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac);
+    ctx.stroke();
+    ctx.fillStyle = tpl.ink;
+    ctx.font = '800 150px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(state.phase === 'countdown' ? String(Math.ceil(state.countdownLeft)) : q.correct, cx, cy + 6);
+    ctx.textBaseline = 'alphabetic';
+    // Options 2x2 below the ring.
+    var gw = (W - 112 - 28) / 2, gh = 220;
+    var oy = cy + 260;
+    q.options.forEach(function (opt, i) {
+      var x = 56 + (i % 2) * (gw + 28);
+      var y = oy + Math.floor(i / 2) * (gh + 28);
+      var isCorrect = LETTERS[i] === q.correct;
+      var fill = tpl.optionBg;
+      var textColor = tpl.optInk || tpl.ink;
+      if (state.phase === 'answer') {
+        if (isCorrect) { fill = '#2FBF71'; textColor = '#ffffff'; }
+        else { textColor = tpl.wrong; }
+      }
+      ctx.fillStyle = fill;
+      ctx.strokeStyle = tpl.optionBorder;
+      ctx.lineWidth = 3;
+      roundRect(ctx, x, y, gw, gh, 28);
+      ctx.fill();
+      if (tpl.optionBorder && tpl.optionBorder !== 'transparent') ctx.stroke();
+      var badgeFill = state.phase === 'answer' && isCorrect ? '#ffffff' : tpl.accent;
+      var badgeText = state.phase === 'answer' && isCorrect ? '#2FBF71' : (tpl.accentInk || '#ffffff');
+      ctx.fillStyle = badgeFill;
+      ctx.beginPath();
+      ctx.arc(x + 74, y + gh / 2, 44, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = badgeText;
       ctx.font = '800 52px system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(LETTERS[i], cardX + 74, y + optH / 2 + 2);
-      // Option text.
+      ctx.fillText(LETTERS[i], x + 74, y + gh / 2 + 2);
+      ctx.textBaseline = 'alphabetic';
       ctx.fillStyle = textColor;
-      ctx.font = '600 54px system-ui, sans-serif';
+      ctx.font = '600 52px system-ui, sans-serif';
       ctx.textAlign = 'left';
-      var oLines = wrapText(ctx, opt, cardW - 220);
-      var startY = y + optH / 2 - ((oLines.length - 1) * 32);
-      oLines.forEach(function (line, li) {
-        ctx.fillText(line, cardX + 150, startY + li * 64);
+      var lines = wrapText(ctx, opt, gw - 200);
+      var startY = y + gh / 2 - ((lines.length - 1) * 30);
+      lines.forEach(function (line, li) {
+        ctx.fillText(line, x + 150, startY + li * 58);
       });
-      ctx.textBaseline = 'alphabetic';
     });
-
-    // Countdown overlay (think time).
-    if (state.phase === 'countdown') {
-      var cx = W / 2, cy = H - 260;
-      ctx.fillStyle = tpl.card;
-      ctx.beginPath();
-      ctx.arc(cx, cy, 110, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = tpl.accent;
-      ctx.lineWidth = 10;
-      ctx.beginPath();
-      ctx.arc(cx, cy, 110, -Math.PI / 2,
-        -Math.PI / 2 + Math.PI * 2 * (state.countdownLeft / Math.max(1, state.countdownTotal)));
-      ctx.stroke();
-      ctx.fillStyle = tpl.ink;
-      ctx.font = '800 110px system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(String(Math.ceil(state.countdownLeft)), cx, cy + 4);
-      ctx.textBaseline = 'alphabetic';
-    }
-
-    // Answer label.
-    if (state.phase === 'answer') {
-      ctx.fillStyle = tpl.accent;
-      ctx.font = '800 44px system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('Correct answer: ' + q.correct, W / 2, H - 180);
-    }
-
-    // Footer.
-    ctx.fillStyle = tpl.muted;
-    ctx.font = '500 28px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('One Studio Web · free, in your browser', W / 2, H - 64);
+    drawAnswerLabel(ctx, tpl, state);
+    drawFooter(ctx, tpl, state);
   }
 
   /* ---------- timing ---------- */
