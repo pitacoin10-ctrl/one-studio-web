@@ -31,11 +31,48 @@ python3 -m http.server 8000
   time measured and reported.
 - **Preview** — play the rendered video in the page before download.
 
+## Finance "Number Questions" (2026-12-10)
+
+- **Finance section** — one video = 8–10 short questions, each a
+  different topic; question → big number → one line reason. Two
+  language sets, same template: Urdu/Roman + rupees and English +
+  dollars (switchable). Navy bg #0a2346, gold #f0b428, white text.
+  Top pill "Sawal 1/8" / "Question 1/8", question screen, answer
+  screen with the HUGE number, reason line below, channel name footer
+  (editable field). Input is one `question | number | reason` line
+  per item, per language set. Silent preview works without a key;
+  with a Gemini key the voice reads question then answer+reason.
+  This is the template only — the first video's 8 questions are a
+  separate step; no questions are invented here.
+- **Voiced render (GitHub Actions)** — the browser preview is silent
+  without a key, and the key must NEVER live in the browser, in chat,
+  or in code. It lives ONLY as a GitHub Actions secret in this repo:
+  1. Owner, once: repo → Settings → Secrets and variables → Actions
+     → New repository secret → name `GEMINI_API_KEY`, value = your
+     Gemini API key.
+  2. On the page, fill in the finance items and press "Copy payload".
+  3. Actions tab → "Voiced render (Gemini TTS)" → Run workflow,
+     paste the payload, pick the language set and channel name, Run.
+  4. The job calls Gemini TTS with the secret (one call per question
+     + one per answer), renders the video headlessly in Chromium with
+     that voice, and uploads the WebM as an artifact named
+     `finance-video`. The workflow reads the secret only as
+     `${{ secrets.GEMINI_API_KEY }}`. See `.github/workflows/voiced-render.yml`
+     and `scripts/voiced-render.mjs`. The first run happens in GitHub
+     Actions — it was not run end-to-end on the build machine (no
+     Chromium, no key there).
+
 ## Files
 
 - `index.html` — the whole UI (New Video, Bank, Settings).
 - `css/style.css` — styles, follows the approved mock.
 - `js/bank.js` — CSV import/export, bank storage, sample set.
+- `js/finance.js` — Finance "Number Questions" items (parse, labels,
+  speech text) — navy #0a2346 / gold #f0b428 template, Urdu+English sets.
+- `.github/workflows/voiced-render.yml` — GitHub Actions voiced render
+  (Gemini TTS with the `GEMINI_API_KEY` repo secret → WebM artifact).
+- `scripts/voiced-render.mjs` + `scripts/package.json` — the Actions
+  render script (TTS calls, headless Chromium render, artifact file).
 - `js/narration.js` — spoken-text rules (formula names, bonds, math) ported
   from the app's FormulaBox/NarrationGuard.
 - `js/gemini.js` — Gemini TTS client (model chain, key check, PCM decode).

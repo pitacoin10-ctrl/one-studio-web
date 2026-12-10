@@ -1,0 +1,84 @@
+# Voiced render (Gemini TTS) — Finance Number Questions
+#
+# The browser preview is silent without a key, and the key must NEVER
+# live in the browser, in chat, or in code. It lives ONLY as a GitHub
+# Actions secret in this repo, named GEMINI_API_KEY (the owner adds it
+# in repo Settings > Secrets and variables > Actions). This workflow
+# reads it only as ${{ secrets.GEMINI_API_KEY }} and passes it to the
+# render script as an environment variable — it is never printed,
+# never committed, never sent anywhere except Google's TTS endpoint.
+#
+# How it runs (owner/Cooper):
+#   1. In the One Studio Web Finance section, fill in the items and
+#      press "Copy payload".
+#   2. Actions tab > "Voiced render (Gemini TTS)" > Run workflow,
+#      paste the payload into the `payload` input, pick the language
+#      set, set the channel name, Run.
+#   3. The job calls Gemini TTS with the secret (one call per
+#      question + one per answer), renders the video headlessly in
+#      Chromium with that voice, and uploads the WebM as an artifact
+#      named `finance-video` (download link on the run page).
+# The silent in-browser preview is unchanged and needs no key.
+#
+# First run happens in GitHub Actions — it was NOT run end-to-end on
+# the build machine (no Chromium, no key there). If the first run
+# fails, its log names the step (secret missing / TTS error / render
+# timeout) in plain words.
+
+name: Voiced render (Gemini TTS)
+
+on:
+  workflow_dispatch:
+    inputs:
+      payload:
+        description: 'Finance dispatch payload JSON (copy from the One Studio Web Finance section)'
+        required: true
+        type: string
+      language:
+        description: 'Language set to render (ur = Urdu/Roman + rupees, en = English + dollars)'
+        required: false
+        default: 'ur'
+        type: choice
+        options:
+          - ur
+          - en
+      channel:
+        description: 'Channel name shown in the video footer'
+        required: false
+        default: 'One Studio'
+        type: string
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install render dependencies
+        working-directory: scripts
+        run: npm ci
+
+      - name: Install Chromium for Playwright
+        working-directory: scripts
+        run: npx playwright install --with-deps chromium
+
+      - name: Render voiced video
+        working-directory: scripts
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          INPUT_PAYLOAD: ${{ inputs.payload }}
+          INPUT_LANGUAGE: ${{ inputs.language }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+        run: node voiced-render.mjs
+
+      - name: Upload video
+        uses: actions/upload-artifact@v4
+        with:
+          name: finance-video
+          path: out/finance-video.webm
+          if-no-files-found: error
