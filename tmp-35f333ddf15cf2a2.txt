@@ -1,0 +1,1111 @@
+-- Examly v043: Google name + email into the profile row
+-- (owner order 2026-12-13).
+-- Run ONCE in the Supabase SQL Editor (phone browser is fine).
+-- Safe to re-run (idempotent).
+--
+-- Why: a user who signs in with Google should have their real
+-- name and email on their profiles row, so the Settings Profile
+-- card and the Admin user Profile page show them. New sign-ups
+-- already get both from the on_auth_user_created trigger
+-- (supabase-v038.sql), but rows created earlier can still have
+-- an empty full_name — or the email sitting in the name field
+-- (the old fallback) — and profiles has no self-UPDATE policy,
+-- so the app cannot fix its own row.
+--
+-- This file adds:
+--   1) fill_profile_identity(): a no-parameter SECURITY DEFINER
+--      RPC the app calls after sign-in. It reads the caller's
+--      OWN auth.users row (email + Google display name from
+--      raw_user_meta_data 'full_name'/'name') and fills the
+--      profiles row ONLY where a field is empty — a name the
+--      user/owner already set is NEVER overwritten. A full_name
+--      that is just the email address counts as empty, so the
+--      real Google name replaces it. Returns 'filled' when a
+--      field changed, 'unchanged' otherwise. No parameters, so
+--      nobody can write another account's name or email.
+--   2) A one-time backfill doing the same for every existing
+--      profile row, so old empty-name users are fixed even
+--      before their next login.
+--
+-- Before this SQL runs the app's call simply 404s and sign-in
+-- proceeds exactly as before.
+
+-- 1) Fill-on-login RPC (own row only, empty fields only).
+create or replace function public.fill_profile_identity()
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  uid uuid := auth.uid();
+  auth_email text;
+  google_name text;
+  changed integer;
+begin
+  if uid is null then
+    return 'unchanged';
+  end if;
+
+  select u.email,
+         coalesce(
+           nullif(btrim(u.raw_user_meta_data ->> 'full_name'), ''),
+           nullif(btrim(u.raw_user_meta_data ->> 'name'), '')
+         )
+    into auth_email, google_name
+    from auth.users u
+   where u.id = uid;
+
+  if auth_email is null and google_name is null then
+    return 'unchanged';
+  end if;
+
+  update public.profiles p
+     set full_name = case
+           when google_name is not null
+            and (nullif(btrim(coalesce(p.full_name, '')), '') is null
+                 or lower(btrim(p.full_name)) = lower(coalesce(p.email, auth_email, '')))
+           then google_name
+           else p.full_name
+         end,
+         email = case
+           when nullif(btrim(coalesce(p.email, '')), '') is null
+           then auth_email
+           else p.email
+         end
+   where p.id = uid
+     and (
+       (google_name is not null
+        and (nullif(btrim(coalesce(p.full_name, '')), '') is null
+             or lower(btrim(p.full_name)) = lower(coalesce(p.email, auth_email, ''))))
+       or (auth_email is not null
+           and nullif(btrim(coalesce(p.email, '')), '') is null)
+     );
+
+  get diagnostics changed = row_count;
+  return case when changed > 0 then 'filled' else 'unchanged' end;
+end;
+$$;
+
+revoke all on function public.fill_profile_identity() from public;
+grant execute on function public.fill_profile_identity() to authenticated;
+
+-- 2) One-time backfill for existing rows (same rules: empty
+-- fields only, email-as-name counts as empty, never overwrite
+-- a real name).
+update public.profiles p
+   set full_name = case
+         when g.google_name is not null
+          and (nullif(btrim(coalesce(p.full_name, '')), '') is null
+               or lower(btrim(p.full_name)) = lower(coalesce(p.email, g.auth_email, '')))
+         then g.google_name
+         else p.full_name
+       end,
+       email = case
+         when nullif(btrim(coalesce(p.email, '')), '') is null
+         then g.auth_email
+         else p.email
+       end
+  from (
+    select u.id,
+           u.email as auth_email,
+           coalesce(
+             nullif(btrim(u.raw_user_meta_data ->> 'full_name'), ''),
+             nullif(btrim(u.raw_user_meta_data ->> 'name'), '')
+           ) as google_name
+      from auth.users u
+  ) g
+ where g.id = p.id
+   and (
+     (g.google_name is not null
+      and (nullif(btrim(coalesce(p.full_name, '')), '') is null
+           or lower(btrim(p.full_name)) = lower(coalesce(p.email, g.auth_email, ''))))
+     or (g.auth_email is not null
+         and nullif(btrim(coalesce(p.email, '')), '') is null)
+   );
+
+-- Verification (read-only): profiles still missing a name/email
+-- after the backfill (Google users should be 0; an account with
+-- no name in its auth metadata keeps whatever it had).
+select count(*) as profiles_missing_name
+  from public.profiles
+ where nullif(btrim(coalesce(full_name, '')), '') is null;
+select count(*) as profiles_missing_email
+  from public.profiles
+ where nullif(btrim(coalesce(email, '')), '') is null;
+-- Examly v044: Device Register — the device binding survives
+-- account deletion (owner-approved mock, 2026-12-13).
+-- Run ONCE in the Supabase SQL Editor (phone browser is fine).
+--
+-- The problem this closes: until now the binding lived only on
+-- profiles.device_hash (v040), so deleting an account deleted
+-- the binding with it — the same phone could sign up again
+-- with a new account and take a second free trial.
+--
+-- What this adds:
+--  * public.device_register — one row per bound device, kept
+--    SEPARATELY from the account:
+--        device_hash  SHA-256 hash of the Android ID (unique);
+--                     the raw ID is never sent or stored
+--        user_id      the account currently bound, or null
+--                     after that account is deleted/reset
+--                     (ON DELETE SET NULL — deleting a profile
+--                     can never delete the register row)
+--        name, email  who the device was bound to (kept after
+--                     deletion so the owner can search by the
+--                     old email in Admin > Device Register)
+--        status       'active'  bound to an account
+--                     'deleted' account deleted, binding kept
+--                     'reset'   owner freed the phone; the row
+--                               stays only as the trial-used
+--                               mark (hidden from the Admin
+--                               list, still blocks a 2nd trial)
+--        trial_used   this phone has had its free trial
+--        bound_at     when the device was first bound
+--    The register is the SOURCE OF TRUTH from now on;
+--    profiles.device_hash stays as a mirror so the existing
+--    Admin screens and older app versions keep working.
+--    Existing bound profiles are backfilled into the register
+--    below. RLS: only the owner may read/write the register
+--    directly (Admin page); users reach it only through the
+--    SECURITY DEFINER functions below, which act on
+--    auth.uid() alone.
+--  * bind_device() (same signature as v040) now consults the
+--    register: a device whose account was deleted still
+--    blocks a DIFFERENT account ('blocked_device'), while
+--    the same email signing up again claims its own binding
+--    back. A 'reset' device may bind to a new account (the
+--    trial-used mark travels with the row).
+--  * start_trial_on_device(p_device_hash) — like start_trial
+--    (v041) but the server also checks the register: a phone
+--    that already used its trial returns
+--    'trial_used_device' and a phone still registered to a
+--    different account returns 'device_registered'; in both
+--    cases NO trial starts. Starting a trial sets
+--    trial_used on the register row. start_trial() keeps its
+--    old signature for older app versions (it simply has no
+--    device to check).
+--  * delete_own_account() (same signature as v039) now marks
+--    the register row 'deleted' — name, email, bound date
+--    and trial-used mark kept — before deleting the account.
+--  * admin_reset_device(p_register_id, p_clear_trial) and
+--    admin_reset_device_for_user(p_user_id, p_clear_trial) —
+--    owner-only: free the phone (mirror cleared too). The
+--    trial-used mark STAYS unless the owner explicitly asks
+--    to clear it (p_clear_trial); clearing it (or resetting
+--    a phone that never trialed) removes the register row.
+--  * admin_transfer_device(p_register_id, p_new_email) —
+--    owner-only: the same phone stays bound, only the
+--    account changes; trial history moves with it, so no
+--    second free trial. If the new email already has an
+--    account, the binding is attached to it immediately;
+--    otherwise it attaches when that email first signs in.
+--
+-- Owner accounts stay exempt both ways (never bind, never
+-- block, never registered). Guests never call any of this.
+-- Until this file runs, the app falls back to the previous
+-- behaviour exactly (old bind_device / start_trial /
+-- delete_own_account, Admin register page says "not set up").
+-- Idempotent: re-running this file is safe; the backfill
+-- never resurrects a device the owner reset (its profile
+-- mirror was cleared) and never clears a trial-used mark.
+
+-- Columns the register logic reads (v040/v041 add them too;
+-- repeated so this file also works on its own).
+alter table public.profiles
+  add column if not exists device_hash text;
+alter table public.profiles
+  add column if not exists trial_started_at timestamptz;
+alter table public.profiles
+  add column if not exists email text;
+
+-- The owner is exempt — clear any stale binding on owner rows.
+update public.profiles set device_hash = null
+ where is_owner and device_hash is not null;
+
+create unique index if not exists profiles_device_hash_key
+  on public.profiles (device_hash)
+  where device_hash is not null;
+
+-- ============ THE REGISTER ============
+create table if not exists public.device_register (
+  id uuid primary key default gen_random_uuid(),
+  device_hash text not null unique,
+  user_id uuid references public.profiles(id) on delete set null,
+  name text,
+  email text,
+  status text not null default 'active'
+    check (status in ('active', 'deleted', 'reset')),
+  trial_used boolean not null default false,
+  bound_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists device_register_email_idx
+  on public.device_register (lower(email));
+create index if not exists device_register_user_idx
+  on public.device_register (user_id);
+
+alter table public.device_register enable row level security;
+drop policy if exists device_register_owner_select on public.device_register;
+create policy device_register_owner_select
+  on public.device_register
+  for select to authenticated
+  using (public.is_owner(auth.uid()));
+drop policy if exists device_register_owner_insert on public.device_register;
+create policy device_register_owner_insert
+  on public.device_register
+  for insert to authenticated
+  with check (public.is_owner(auth.uid()));
+drop policy if exists device_register_owner_update on public.device_register;
+create policy device_register_owner_update
+  on public.device_register
+  for update to authenticated
+  using (public.is_owner(auth.uid()))
+  with check (public.is_owner(auth.uid()));
+drop policy if exists device_register_owner_delete on public.device_register;
+create policy device_register_owner_delete
+  on public.device_register
+  for delete to authenticated
+  using (public.is_owner(auth.uid()));
+
+-- Backfill: every currently bound (non-owner) profile gets a
+-- register row. On conflict only the trial-used mark is
+-- merged in — a re-run never overwrites owner edits.
+insert into public.device_register
+  (device_hash, user_id, name, email, status, trial_used)
+select p.device_hash, p.id, p.full_name, p.email, 'active',
+       p.trial_started_at is not null
+  from public.profiles p
+ where p.device_hash is not null
+   and not p.is_owner
+on conflict (device_hash) do update
+  set trial_used = public.device_register.trial_used
+                   or excluded.trial_used;
+
+-- ============ BIND (register-aware) ============
+create or replace function public.bind_device(p_device_hash text)
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  uid uuid := auth.uid();
+  me public.profiles%rowtype;
+  reg public.device_register%rowtype;
+begin
+  if uid is null then
+    raise exception 'Not signed in';
+  end if;
+  if p_device_hash is null or length(trim(p_device_hash)) < 16 then
+    raise exception 'Invalid device';
+  end if;
+
+  select * into me from public.profiles where id = uid;
+  if not found then
+    return 'no_profile';
+  end if;
+
+  -- Owner exempt both ways: never binds, never blocks.
+  if me.is_owner then
+    return 'owner';
+  end if;
+
+  -- This account is already registered on a DIFFERENT device
+  -- (register first, then the legacy profile mirror).
+  if exists (
+    select 1 from public.device_register r
+     where r.device_hash <> p_device_hash
+       and r.status in ('active', 'deleted')
+       and (r.user_id = uid
+            or (me.email is not null
+                and lower(r.email) = lower(me.email)))
+  ) then
+    return 'blocked_account';
+  end if;
+  if me.device_hash is not null and me.device_hash <> p_device_hash then
+    return 'blocked_account';
+  end if;
+
+  select * into reg from public.device_register
+   where device_hash = p_device_hash;
+
+  if found then
+    -- A freed phone may bind to whoever signs in next; the
+    -- trial-used mark stays on the row.
+    if reg.status = 'reset' then
+      update public.device_register
+         set user_id = uid,
+             name = coalesce(nullif(me.full_name, ''), reg.name),
+             email = coalesce(me.email, reg.email),
+             status = 'active',
+             bound_at = now(),
+             updated_at = now()
+       where id = reg.id;
+      update public.profiles set device_hash = p_device_hash
+       where id = uid;
+      return 'bound';
+    end if;
+    -- The same account, or the same email back again (after
+    -- deletion, or after an owner transfer): claim the row.
+    if reg.user_id = uid
+       or (me.email is not null
+           and lower(reg.email) = lower(me.email)) then
+      update public.device_register
+         set user_id = uid,
+             name = coalesce(nullif(me.full_name, ''), reg.name),
+             email = coalesce(me.email, reg.email),
+             status = 'active',
+             updated_at = now()
+       where id = reg.id;
+      if me.device_hash is null then
+        update public.profiles set device_hash = p_device_hash
+         where id = uid;
+      end if;
+      return 'ok';
+    end if;
+    -- Registered to a different account — including one that
+    -- was deleted. The binding survives deletion on purpose.
+    return 'blocked_device';
+  end if;
+
+  -- No register row yet: honour a legacy binding on another
+  -- profile (pre-backfill race), then bind + register.
+  if exists (
+    select 1 from public.profiles p
+     where p.id <> uid
+       and not p.is_owner
+       and p.device_hash = p_device_hash
+  ) then
+    return 'blocked_device';
+  end if;
+
+  begin
+    insert into public.device_register
+      (device_hash, user_id, name, email, status, trial_used)
+    values (p_device_hash, uid, me.full_name, me.email, 'active',
+            me.trial_started_at is not null);
+  exception when unique_violation then
+    return 'blocked_device';
+  end;
+  if me.device_hash is null then
+    update public.profiles set device_hash = p_device_hash
+     where id = uid;
+  end if;
+  return 'bound';
+end;
+$$;
+
+revoke all on function public.bind_device(text) from public;
+revoke all on function public.bind_device(text) from anon;
+grant execute on function public.bind_device(text) to authenticated;
+
+-- ============ TRIAL (register-aware) ============
+-- Shared body: p_device_hash null = old start_trial() call
+-- from an older app version (no device to check).
+create or replace function public._start_trial(p_device_hash text)
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  uid uuid := auth.uid();
+  me public.profiles%rowtype;
+  cfg public.app_config%rowtype;
+  reg public.device_register%rowtype;
+begin
+  if uid is null then
+    raise exception 'Not signed in';
+  end if;
+
+  select * into me from public.profiles where id = uid;
+  if not found then
+    return 'no_profile';
+  end if;
+  if me.is_owner then
+    return 'owner';
+  end if;
+  if me.trial_started_at is not null then
+    return 'trial_used';
+  end if;
+  if me.access_active or me.device_hash is not null then
+    return 'active';
+  end if;
+
+  -- The register decides whether THIS PHONE may trial again:
+  -- a deleted account's phone, or a reset phone whose
+  -- trial-used mark the owner kept, gets no second trial.
+  if p_device_hash is not null
+     and length(trim(p_device_hash)) >= 16 then
+    select * into reg from public.device_register
+     where device_hash = p_device_hash;
+    if found then
+      if reg.status in ('active', 'deleted')
+         and reg.user_id is distinct from uid
+         and not (me.email is not null
+                  and lower(reg.email) = lower(me.email)) then
+        -- Still registered to a different account.
+        return 'device_registered';
+      end if;
+      if reg.trial_used then
+        return 'trial_used_device';
+      end if;
+      if reg.status = 'active' and reg.user_id = uid then
+        -- Already bound from earlier real access.
+        return 'active';
+      end if;
+    end if;
+  end if;
+
+  select * into cfg from public.app_config where id = 1;
+  if not found or not cfg.trial_enabled then
+    return 'disabled';
+  end if;
+
+  update public.profiles
+     set access_active = true,
+         access_expires_at = current_date + cfg.trial_days,
+         trial_started_at = now()
+   where id = uid
+     and trial_started_at is null
+     and not access_active;
+  if not found then
+    return 'trial_used';
+  end if;
+
+  -- Mark the phone itself, so the mark survives deletion.
+  if p_device_hash is not null
+     and length(trim(p_device_hash)) >= 16 then
+    update public.device_register
+       set trial_used = true, updated_at = now()
+     where device_hash = p_device_hash;
+  end if;
+  return 'started';
+end;
+$$;
+
+revoke all on function public._start_trial(text) from public;
+revoke all on function public._start_trial(text) from anon;
+revoke all on function public._start_trial(text) from authenticated;
+
+create or replace function public.start_trial()
+returns text
+language sql
+security definer
+set search_path = public
+as $$ select public._start_trial(null) $$;
+
+revoke all on function public.start_trial() from public;
+revoke all on function public.start_trial() from anon;
+grant execute on function public.start_trial() to authenticated;
+
+create or replace function public.start_trial_on_device(p_device_hash text)
+returns text
+language sql
+security definer
+set search_path = public
+as $$ select public._start_trial(p_device_hash) $$;
+
+revoke all on function public.start_trial_on_device(text) from public;
+revoke all on function public.start_trial_on_device(text) from anon;
+grant execute on function public.start_trial_on_device(text) to authenticated;
+
+-- ============ DELETE ACCOUNT (register survives) ============
+create or replace function public.delete_own_account()
+returns void
+language plpgsql
+security definer
+set search_path = public, auth
+as $$
+declare
+  uid uuid := auth.uid();
+  me public.profiles%rowtype;
+begin
+  if uid is null then
+    raise exception 'Not signed in';
+  end if;
+
+  select * into me from public.profiles where id = uid;
+
+  if found and me.is_owner then
+    -- Owner was never registered; remove any stray row.
+    delete from public.device_register where user_id = uid;
+  elsif found then
+    -- Keep the binding: mark it deleted, keep name/email/
+    -- bound date/trial-used. Only the owner can free it.
+    update public.device_register
+       set status = 'deleted',
+           user_id = null,
+           name = coalesce(nullif(me.full_name, ''), name),
+           email = coalesce(me.email, email),
+           trial_used = trial_used
+                        or me.trial_started_at is not null,
+           updated_at = now()
+     where user_id = uid
+        or (me.device_hash is not null
+            and device_hash = me.device_hash);
+    if not found and me.device_hash is not null then
+      insert into public.device_register
+        (device_hash, user_id, name, email, status, trial_used)
+      values (me.device_hash, null, me.full_name, me.email,
+              'deleted', me.trial_started_at is not null)
+      on conflict (device_hash) do update
+        set status = 'deleted',
+            user_id = null,
+            trial_used = public.device_register.trial_used
+                         or excluded.trial_used,
+            updated_at = now();
+    end if;
+  end if;
+
+  delete from public.papers where created_by = uid;
+  delete from public.school_data where user_id = uid;
+  delete from public.profiles where id = uid;
+  delete from auth.users where id = uid;
+end;
+$$;
+
+revoke all on function public.delete_own_account() from public;
+revoke all on function public.delete_own_account() from anon;
+grant execute on function public.delete_own_account() to authenticated;
+
+-- ============ OWNER: RESET / TRANSFER ============
+-- Shared reset body. Returns 'reset' (trial mark kept),
+-- 'reset_cleared' (row removed), or 'not_found'.
+create or replace function public._reset_device_register(
+  p_register_id uuid,
+  p_clear_trial boolean
+)
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  reg public.device_register%rowtype;
+begin
+  select * into reg from public.device_register
+   where id = p_register_id;
+  if not found then
+    return 'not_found';
+  end if;
+  -- Free the phone: clear the profile mirror wherever it is.
+  update public.profiles set device_hash = null
+   where device_hash = reg.device_hash;
+  if p_clear_trial or not reg.trial_used then
+    delete from public.device_register where id = reg.id;
+    return 'reset_cleared';
+  end if;
+  update public.device_register
+     set status = 'reset',
+         user_id = null,
+         updated_at = now()
+   where id = reg.id;
+  return 'reset';
+end;
+$$;
+
+revoke all on function public._reset_device_register(uuid, boolean) from public;
+revoke all on function public._reset_device_register(uuid, boolean) from anon;
+revoke all on function public._reset_device_register(uuid, boolean) from authenticated;
+
+create or replace function public.admin_reset_device(
+  p_register_id uuid,
+  p_clear_trial boolean
+)
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if not public.is_owner(auth.uid()) then
+    raise exception 'Owner only';
+  end if;
+  return public._reset_device_register(p_register_id, p_clear_trial);
+end;
+$$;
+
+revoke all on function public.admin_reset_device(uuid, boolean) from public;
+revoke all on function public.admin_reset_device(uuid, boolean) from anon;
+grant execute on function public.admin_reset_device(uuid, boolean) to authenticated;
+
+-- Same reset from the Users list / user profile, which know
+-- the user rather than the register row. Falls back to just
+-- clearing the mirror when no register row exists yet.
+create or replace function public.admin_reset_device_for_user(
+  p_user_id uuid,
+  p_clear_trial boolean
+)
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  reg_id uuid;
+begin
+  if not public.is_owner(auth.uid()) then
+    raise exception 'Owner only';
+  end if;
+  select id into reg_id from public.device_register
+   where user_id = p_user_id
+      or device_hash = (select device_hash from public.profiles
+                         where id = p_user_id)
+   limit 1;
+  if reg_id is not null then
+    return public._reset_device_register(reg_id, p_clear_trial);
+  end if;
+  update public.profiles set device_hash = null where id = p_user_id;
+  return 'reset_cleared';
+end;
+$$;
+
+revoke all on function public.admin_reset_device_for_user(uuid, boolean) from public;
+revoke all on function public.admin_reset_device_for_user(uuid, boolean) from anon;
+grant execute on function public.admin_reset_device_for_user(uuid, boolean) to authenticated;
+
+-- Transfer: same phone, new account. Returns 'transferred',
+-- 'not_found', 'invalid_email', 'owner_email' (the owner is
+-- exempt and never registered), or 'email_registered' (that
+-- account is already bound to a different phone).
+create or replace function public.admin_transfer_device(
+  p_register_id uuid,
+  p_new_email text
+)
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  reg public.device_register%rowtype;
+  target public.profiles%rowtype;
+  target_found boolean;
+  new_email text := lower(trim(coalesce(p_new_email, '')));
+begin
+  if not public.is_owner(auth.uid()) then
+    raise exception 'Owner only';
+  end if;
+  if new_email !~ '^[^@\s]+@[^@\s]+\.[^@\s]{2,}$' then
+    return 'invalid_email';
+  end if;
+  select * into reg from public.device_register
+   where id = p_register_id;
+  if not found then
+    return 'not_found';
+  end if;
+
+  select * into target from public.profiles
+   where lower(email) = new_email
+   limit 1;
+  target_found := found;
+  if target_found and target.is_owner then
+    return 'owner_email';
+  end if;
+  if exists (
+    select 1 from public.device_register r
+     where r.id <> reg.id
+       and r.status in ('active', 'deleted')
+       and lower(r.email) = new_email
+  ) then
+    return 'email_registered';
+  end if;
+  if target_found and target.device_hash is not null
+     and target.device_hash <> reg.device_hash then
+    return 'email_registered';
+  end if;
+
+  -- Move the mirror: off the old account, onto the new one
+  -- when it already exists (otherwise bind_device attaches
+  -- it at that email's first sign-in, by email match).
+  update public.profiles set device_hash = null
+   where device_hash = reg.device_hash
+     and (not target_found or id <> target.id);
+  if target_found then
+    update public.profiles set device_hash = reg.device_hash
+     where id = target.id;
+  end if;
+
+  update public.device_register
+     set email = new_email,
+         name = case when lower(coalesce(name, '')) = lower(coalesce(reg.email, ''))
+                     then new_email else name end,
+         user_id = case when target_found then target.id else null end,
+         status = 'active',
+         updated_at = now()
+   where id = reg.id;
+  return 'transferred';
+end;
+$$;
+
+revoke all on function public.admin_transfer_device(uuid, text) from public;
+revoke all on function public.admin_transfer_device(uuid, text) from anon;
+grant execute on function public.admin_transfer_device(uuid, text) to authenticated;
+
+-- Verification (optional, run after the above):
+--   select status, trial_used, count(*) from public.device_register
+--    group by status, trial_used;
+--   select proname, prosecdef from pg_proc
+--    where proname in ('bind_device', 'start_trial',
+--      'start_trial_on_device', 'delete_own_account',
+--      'admin_reset_device', 'admin_transfer_device');
+-- Examly v045: Trial question limit — a trial user may use only
+-- so many questions in total (owner order 2026-12-13).
+-- Run ONCE in the Supabase SQL Editor (phone browser is fine).
+--
+-- What this adds:
+--  * app_config.trial_question_limit — the owner's choice in
+--    Admin > Users > Free Trial: 50 / 100 / 200 questions, or
+--    0 = Unlimited. Default 100. Same single config row and
+--    RLS as the other trial settings (anyone reads, only the
+--    owner writes). The limit is read LIVE on every consume,
+--    so changing it applies to trials already running too
+--    (lowering it below what a user already used leaves them
+--    0 remaining until the owner raises it or grants a package).
+--  * profiles.trial_questions_used — how many questions this
+--    account has consumed on its trial. Server-side, tied to
+--    the account/trial: deleting or reinstalling the app,
+--    a new session, a device reset or a device transfer never
+--    resets it. One "used question" = one question placed into
+--    a generated paper (Generate, and Shuffle which draws a
+--    fresh set). The app asks BEFORE showing the paper; a
+--    paper that does not fit in what is left is refused whole
+--    (never silently shrunk).
+--  * profiles.package_active — true once the OWNER has saved
+--    this account's access from Admin (package days/date, or
+--    the access switch): a package user has NO question limit.
+--    The backfill below marks accounts that already clearly
+--    hold a package (trialed, active, and either no expiry or
+--    an expiry further out than any trial can give — trials
+--    are at most 7 days), so nobody with a package is limited
+--    by this file landing.
+--  * public.consume_trial_questions(p_count) — the app calls
+--    this through PostgREST RPC when a paper is generated:
+--        POST /rest/v1/rpc/consume_trial_questions
+--    with the signed-in user's own access token. It acts on
+--    auth.uid() alone (no user id parameter), reads the limit
+--    from app_config (never from the app), and increments the
+--    counter atomically in the same UPDATE that checks the
+--    limit, so parallel generates cannot overshoot.
+--
+-- Who is limited (all checked server-side):
+--  * Trial account only: trial_started_at set, access active
+--    and unexpired, and package_active false.
+--  * Owner, package users, directly-approved users (never
+--    trialed) and expired trials are never counted. Guests
+--    have no session and never call it — guest limits are
+--    unchanged.
+--
+-- Verdicts returned to the app:
+--  'ok:<remaining>'            counted; <remaining> left after
+--                              this paper
+--  'limit_reached:<remaining>' NOT counted; this paper needs
+--                              more than the <remaining> left
+--  'unlimited'                 limit set to Unlimited (0)
+--  'owner' / 'package' / 'not_trial' / 'expired'
+--                              no limit applies; not counted
+--  'no_profile'                no profiles row; not counted
+--
+-- Safety shape (same as start_trial / bind_device):
+--  * SECURITY DEFINER because profiles has no self-update
+--    policy; this function is the one narrow exception and it
+--    can only add to the caller's OWN trial counter, and only
+--    while the caller is on a live trial without a package.
+--    search_path is pinned.
+--  * EXECUTE is granted to authenticated only and revoked
+--    from public/anon.
+--
+-- Until this file runs, the app treats the limit as inactive
+-- (RPC missing -> 404 -> generate works exactly as before).
+-- Idempotent: re-running this file is safe; it never resets
+-- counters and never overwrites the owner's saved limit.
+
+-- Owner setting: 50 / 100 / 200 questions, 0 = Unlimited.
+alter table public.app_config
+  add column if not exists trial_question_limit int not null default 100;
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'app_config_trial_question_limit_check'
+       and conrelid = 'public.app_config'::regclass
+  ) then
+    alter table public.app_config
+      add constraint app_config_trial_question_limit_check
+      check (trial_question_limit in (0, 50, 100, 200));
+  end if;
+end $$;
+
+-- Per-account trial counter + package mark.
+alter table public.profiles
+  add column if not exists trial_questions_used int not null default 0;
+alter table public.profiles
+  add column if not exists package_active boolean not null default false;
+
+-- Backfill: an account that trialed but now holds access no
+-- trial can explain (open-ended, or expiry more than 7 days
+-- after the trial started — 7 is the longest trial) already
+-- has an owner-granted package: mark it, never limit it.
+update public.profiles
+   set package_active = true
+ where trial_started_at is not null
+   and access_active
+   and not package_active
+   and (access_expires_at is null
+        or access_expires_at > trial_started_at::date + 7);
+
+create or replace function public.consume_trial_questions(p_count int)
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  uid uuid := auth.uid();
+  me public.profiles%rowtype;
+  lim int;
+  remaining int;
+begin
+  if uid is null then
+    raise exception 'Not signed in';
+  end if;
+
+  select * into me from public.profiles where id = uid;
+  if not found then
+    return 'no_profile';
+  end if;
+
+  -- Owner, package and never-trialed accounts: no limit.
+  if me.is_owner then
+    return 'owner';
+  end if;
+  if me.package_active then
+    return 'package';
+  end if;
+  if me.trial_started_at is null then
+    return 'not_trial';
+  end if;
+
+  -- Trial over (switched off or date passed): the expired
+  -- screen is the gate, not this counter.
+  if not me.access_active
+     or (me.access_expires_at is not null
+         and me.access_expires_at < current_date) then
+    return 'expired';
+  end if;
+
+  select trial_question_limit into lim
+    from public.app_config where id = 1;
+  if lim is null then
+    lim := 100;
+  end if;
+  if lim = 0 then
+    return 'unlimited';
+  end if;
+
+  -- Nothing to count (defensive; the app always sends >= 1).
+  if p_count is null or p_count <= 0 then
+    return 'ok:' || greatest(lim - me.trial_questions_used, 0);
+  end if;
+
+  -- Atomic check-and-count: the increment lands only if the
+  -- whole paper fits in what is left.
+  update public.profiles
+     set trial_questions_used = trial_questions_used + p_count
+   where id = uid
+     and trial_questions_used + p_count <= lim
+  returning lim - trial_questions_used into remaining;
+  if found then
+    return 'ok:' || remaining;
+  end if;
+
+  select greatest(lim - trial_questions_used, 0) into remaining
+    from public.profiles where id = uid;
+  return 'limit_reached:' || remaining;
+end;
+$$;
+
+revoke all on function public.consume_trial_questions(int) from public;
+revoke all on function public.consume_trial_questions(int) from anon;
+grant execute on function public.consume_trial_questions(int)
+  to authenticated;
+
+-- Verification (optional, run after the above): the columns
+-- and function exist, the setting shows the default, and only
+-- authenticated may execute the function.
+--   select trial_question_limit from public.app_config
+--    where id = 1;
+--   select column_name from information_schema.columns
+--    where table_name = 'profiles'
+--      and column_name in
+--        ('trial_questions_used', 'package_active');
+--   select proname, prosecdef from pg_proc
+--    where proname = 'consume_trial_questions';
+--   select grantee, privilege_type
+--     from information_schema.routine_privileges
+--    where routine_name = 'consume_trial_questions';
+-- Examly v046: Active devices count — Guest + Google
+-- (owner order 2026-12-13).
+-- Run ONCE in the Supabase SQL Editor (phone browser is fine).
+--
+-- The owner wants to see in Admin how many devices are
+-- actually active: Guest-mode devices counted separately,
+-- Google-login devices counted separately, and the total.
+-- Only devices whose trial/access has NOT ended count as
+-- active — an expired trial or expired package drops out.
+--
+-- What this adds:
+--  * public.guest_devices — one row per phone that has used
+--    Guest mode:
+--        device_hash  SHA-256 hash of the Android ID (unique,
+--                     same hash as the Device Register); the
+--                     raw ID is never sent or stored
+--        first_seen   first Guest-mode use
+--        last_active  most recent Guest-mode use (the app
+--                     pings at most once a day)
+--    NO name, NO email — a guest has no account, so there is
+--    nothing else to store. RLS: only the owner may read the
+--    table directly; guests reach it only through the
+--    SECURITY DEFINER ping below, which can do nothing but
+--    upsert one hash row.
+--  * guest_device_ping(p_device_hash) — called by the app in
+--    Guest mode (anon, no login). It validates the hash
+--    shape (exactly 64 lowercase hex chars) and upserts the
+--    row, refreshing last_active. It returns nothing useful
+--    and reads nothing, so the anon grant cannot be used to
+--    see or change any other data. (Worst case abuse is
+--    inflating the guest count with invented hashes; the
+--    count is informational only and gates nothing.)
+--  * admin_active_device_counts() — owner-only, returns
+--    'guest|google|total':
+--      guest   guest_devices seen in the last 30 days (a
+--              guest has no trial/access expiry, so "active"
+--              for guests is this 30-day window)
+--      google  device_register rows still 'active' whose
+--              account CURRENTLY holds access — trial
+--              running or package/approved, not expired,
+--              not blocked, not deleted. Deleted/reset rows
+--              and expired accounts never count. The owner
+--              is never registered, so the owner's phone is
+--              never in this count.
+--      total   DISTINCT devices across both lists — a phone
+--              used both as guest and with Google counts
+--              once in the total (and once in each list).
+--
+-- Until this file runs, the Admin summary card shows a plain
+-- "not set up" note and guest pings fail silently — Guest
+-- mode and everything else work exactly as before.
+-- Idempotent: re-running this file is safe.
+
+-- ============ GUEST DEVICES ============
+create table if not exists public.guest_devices (
+  device_hash text primary key
+    check (device_hash ~ '^[0-9a-f]{64}$'),
+  first_seen timestamptz not null default now(),
+  last_active timestamptz not null default now()
+);
+create index if not exists guest_devices_last_active_idx
+  on public.guest_devices (last_active);
+
+alter table public.guest_devices enable row level security;
+drop policy if exists guest_devices_owner_select on public.guest_devices;
+create policy guest_devices_owner_select
+  on public.guest_devices
+  for select to authenticated
+  using (public.is_owner(auth.uid()));
+-- No insert/update/delete policies at all: the only write
+-- path is guest_device_ping() below (SECURITY DEFINER).
+
+-- ============ GUEST PING (anon, write-only) ============
+create or replace function public.guest_device_ping(p_device_hash text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  -- Only a real device hash shape is accepted; anything else
+  -- is silently ignored (the app never shows ping errors).
+  if p_device_hash is null
+     or p_device_hash !~ '^[0-9a-f]{64}$' then
+    return;
+  end if;
+  insert into public.guest_devices (device_hash)
+  values (p_device_hash)
+  on conflict (device_hash) do update
+    set last_active = now();
+end;
+$$;
+
+revoke all on function public.guest_device_ping(text) from public;
+grant execute on function public.guest_device_ping(text) to anon;
+grant execute on function public.guest_device_ping(text) to authenticated;
+
+-- ============ OWNER: ACTIVE COUNTS ============
+-- Returns 'guest|google|total'. Google devices must belong
+-- to an account that holds access right now — the same rule
+-- as has_access() minus the owner (never registered anyway):
+-- access_active and not past access_expires_at. A register
+-- row whose account was deleted ('deleted'), freed by the
+-- owner ('reset'), transferred but not yet claimed
+-- (user_id null), or whose trial/package expired does NOT
+-- count.
+create or replace function public.admin_active_device_counts()
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  guest_count integer;
+  google_count integer;
+  total_count integer;
+begin
+  if not public.is_owner(auth.uid()) then
+    raise exception 'Owner only';
+  end if;
+
+  select count(*) into guest_count
+    from public.guest_devices
+   where last_active >= now() - interval '30 days';
+
+  select count(*) into google_count
+    from public.device_register r
+    join public.profiles p on p.id = r.user_id
+   where r.status = 'active'
+     and not p.is_owner
+     and p.access_active
+     and (p.access_expires_at is null
+          or p.access_expires_at >= current_date);
+
+  select count(*) into total_count
+    from (
+      select device_hash from public.guest_devices
+       where last_active >= now() - interval '30 days'
+      union
+      select r.device_hash
+        from public.device_register r
+        join public.profiles p on p.id = r.user_id
+       where r.status = 'active'
+         and not p.is_owner
+         and p.access_active
+         and (p.access_expires_at is null
+              or p.access_expires_at >= current_date)
+    ) active_devices;
+
+  return guest_count || '|' || google_count || '|' || total_count;
+end;
+$$;
+
+revoke all on function public.admin_active_device_counts() from public;
+revoke all on function public.admin_active_device_counts() from anon;
+grant execute on function public.admin_active_device_counts() to authenticated;
+
+-- Verification (optional, run after the above):
+--   select count(*) from public.guest_devices;
+--   select proname, prosecdef from pg_proc
+--    where proname in ('guest_device_ping',
+--      'admin_active_device_counts');
