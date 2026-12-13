@@ -1,3 +1,4 @@
+drop function if exists public.fill_profile_identity();
 -- Examly v043: Google name + email into the profile row
 -- (owner order 2026-12-13).
 -- Run ONCE in the Supabase SQL Editor (phone browser is fine).
