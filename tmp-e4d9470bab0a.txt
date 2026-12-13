@@ -1,0 +1,81 @@
+returns text
+language sql
+security definer
+set search_path = public
+as $$ select public._start_trial(null) $$;
+
+revoke all on function public.start_trial() from public;
+revoke all on function public.start_trial() from anon;
+grant execute on function public.start_trial() to authenticated;
+
+create or replace function public.start_trial_on_device(p_device_hash text)
+returns text
+language sql
+security definer
+set search_path = public
+as $$ select public._start_trial(p_device_hash) $$;
+
+revoke all on function public.start_trial_on_device(text) from public;
+revoke all on function public.start_trial_on_device(text) from anon;
+grant execute on function public.start_trial_on_device(text) to authenticated;
+
+-- ============ DELETE ACCOUNT (register survives) ============
+create or replace function public.delete_own_account()
+returns void
+language plpgsql
+security definer
+set search_path = public, auth
+as $$
+declare
+  uid uuid := auth.uid();
+  me public.profiles%rowtype;
+begin
+  if uid is null then
+    raise exception 'Not signed in';
+  end if;
+
+  select * into me from public.profiles where id = uid;
+
+  if found and me.is_owner then
+    -- Owner was never registered; remove any stray row.
+    delete from public.device_register where user_id = uid;
+  elsif found then
+    -- Keep the binding: mark it deleted, keep name/email/
+    -- bound date/trial-used. Only the owner can free it.
+    update public.device_register
+       set status = 'deleted',
+           user_id = null,
+           name = coalesce(nullif(me.full_name, ''), name),
+           email = coalesce(me.email, email),
+           trial_used = trial_used
+                        or me.trial_started_at is not null,
+           updated_at = now()
+     where user_id = uid
+        or (me.device_hash is not null
+            and device_hash = me.device_hash);
+    if not found and me.device_hash is not null then
+      insert into public.device_register
+        (device_hash, user_id, name, email, status, trial_used)
+      values (me.device_hash, null, me.full_name, me.email,
+              'deleted', me.trial_started_at is not null)
+      on conflict (device_hash) do update
+        set status = 'deleted',
+            user_id = null,
+            trial_used = public.device_register.trial_used
+                         or excluded.trial_used,
+            updated_at = now();
+    end if;
+  end if;
+
+  delete from public.papers where created_by = uid;
+  delete from public.school_data where user_id = uid;
+  delete from public.profiles where id = uid;
+  delete from auth.users where id = uid;
+end;
+$$;
+
+revoke all on function public.delete_own_account() from public;
+revoke all on function public.delete_own_account() from anon;
+grant execute on function public.delete_own_account() to authenticated;
+
+-- ============ OWNER: RESET / TRANSFER ============
