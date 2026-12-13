@@ -1,0 +1,120 @@
+-- Same reset from the Users list / user profile, which know
+-- the user rather than the register row. Falls back to just
+-- clearing the mirror when no register row exists yet.
+create or replace function public.admin_reset_device_for_user(
+  p_user_id uuid,
+  p_clear_trial boolean
+)
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  reg_id uuid;
+begin
+  if not public.is_owner(auth.uid()) then
+    raise exception 'Owner only';
+  end if;
+  select id into reg_id from public.device_register
+   where user_id = p_user_id
+      or device_hash = (select device_hash from public.profiles
+                         where id = p_user_id)
+   limit 1;
+  if reg_id is not null then
+    return public._reset_device_register(reg_id, p_clear_trial);
+  end if;
+  update public.profiles set device_hash = null where id = p_user_id;
+  return 'reset_cleared';
+end;
+$$;
+
+revoke all on function public.admin_reset_device_for_user(uuid, boolean) from public;
+revoke all on function public.admin_reset_device_for_user(uuid, boolean) from anon;
+grant execute on function public.admin_reset_device_for_user(uuid, boolean) to authenticated;
+
+-- Transfer: same phone, new account. Returns 'transferred',
+-- 'not_found', 'invalid_email', 'owner_email' (the owner is
+-- exempt and never registered), or 'email_registered' (that
+-- account is already bound to a different phone).
+create or replace function public.admin_transfer_device(
+  p_register_id uuid,
+  p_new_email text
+)
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  reg public.device_register%rowtype;
+  target public.profiles%rowtype;
+  target_found boolean;
+  new_email text := lower(trim(coalesce(p_new_email, '')));
+begin
+  if not public.is_owner(auth.uid()) then
+    raise exception 'Owner only';
+  end if;
+  if new_email !~ '^[^@\s]+@[^@\s]+\.[^@\s]{2,}$' then
+    return 'invalid_email';
+  end if;
+  select * into reg from public.device_register
+   where id = p_register_id;
+  if not found then
+    return 'not_found';
+  end if;
+
+  select * into target from public.profiles
+   where lower(email) = new_email
+   limit 1;
+  target_found := found;
+  if target_found and target.is_owner then
+    return 'owner_email';
+  end if;
+  if exists (
+    select 1 from public.device_register r
+     where r.id <> reg.id
+       and r.status in ('active', 'deleted')
+       and lower(r.email) = new_email
+  ) then
+    return 'email_registered';
+  end if;
+  if target_found and target.device_hash is not null
+     and target.device_hash <> reg.device_hash then
+    return 'email_registered';
+  end if;
+
+  -- Move the mirror: off the old account, onto the new one
+  -- when it already exists (otherwise bind_device attaches
+  -- it at that email's first sign-in, by email match).
+  update public.profiles set device_hash = null
+   where device_hash = reg.device_hash
+     and (not target_found or id <> target.id);
+  if target_found then
+    update public.profiles set device_hash = reg.device_hash
+     where id = target.id;
+  end if;
+
+  update public.device_register
+     set email = new_email,
+         name = case when lower(coalesce(name, '')) = lower(coalesce(reg.email, ''))
+                     then new_email else name end,
+         user_id = case when target_found then target.id else null end,
+         status = 'active',
+         updated_at = now()
+   where id = reg.id;
+  return 'transferred';
+end;
+$$;
+
+revoke all on function public.admin_transfer_device(uuid, text) from public;
+revoke all on function public.admin_transfer_device(uuid, text) from anon;
+grant execute on function public.admin_transfer_device(uuid, text) to authenticated;
+
+-- Verification (optional, run after the above):
+--   select status, trial_used, count(*) from public.device_register
+--    group by status, trial_used;
+--   select proname, prosecdef from pg_proc
+--    where proname in ('bind_device', 'start_trial',
+--      'start_trial_on_device', 'delete_own_account',
+--      'admin_reset_device', 'admin_transfer_device');
