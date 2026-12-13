@@ -1,0 +1,96 @@
+-- Examly v044: Device Register — the device binding survives
+-- account deletion (owner-approved mock, 2026-12-13).
+-- Run ONCE in the Supabase SQL Editor (phone browser is fine).
+--
+-- The problem this closes: until now the binding lived only on
+-- profiles.device_hash (v040), so deleting an account deleted
+-- the binding with it — the same phone could sign up again
+-- with a new account and take a second free trial.
+--
+-- What this adds:
+--  * public.device_register — one row per bound device, kept
+--    SEPARATELY from the account:
+--        device_hash  SHA-256 hash of the Android ID (unique);
+--                     the raw ID is never sent or stored
+--        user_id      the account currently bound, or null
+--                     after that account is deleted/reset
+--                     (ON DELETE SET NULL — deleting a profile
+--                     can never delete the register row)
+--        name, email  who the device was bound to (kept after
+--                     deletion so the owner can search by the
+--                     old email in Admin > Device Register)
+--        status       'active'  bound to an account
+--                     'deleted' account deleted, binding kept
+--                     'reset'   owner freed the phone; the row
+--                               stays only as the trial-used
+--                               mark (hidden from the Admin
+--                               list, still blocks a 2nd trial)
+--        trial_used   this phone has had its free trial
+--        bound_at     when the device was first bound
+--    The register is the SOURCE OF TRUTH from now on;
+--    profiles.device_hash stays as a mirror so the existing
+--    Admin screens and older app versions keep working.
+--    Existing bound profiles are backfilled into the register
+--    below. RLS: only the owner may read/write the register
+--    directly (Admin page); users reach it only through the
+--    SECURITY DEFINER functions below, which act on
+--    auth.uid() alone.
+--  * bind_device() (same signature as v040) now consults the
+--    register: a device whose account was deleted still
+--    blocks a DIFFERENT account ('blocked_device'), while
+--    the same email signing up again claims its own binding
+--    back. A 'reset' device may bind to a new account (the
+--    trial-used mark travels with the row).
+--  * start_trial_on_device(p_device_hash) — like start_trial
+--    (v041) but the server also checks the register: a phone
+--    that already used its trial returns
+--    'trial_used_device' and a phone still registered to a
+--    different account returns 'device_registered'; in both
+--    cases NO trial starts. Starting a trial sets
+--    trial_used on the register row. start_trial() keeps its
+--    old signature for older app versions (it simply has no
+--    device to check).
+--  * delete_own_account() (same signature as v039) now marks
+--    the register row 'deleted' — name, email, bound date
+--    and trial-used mark kept — before deleting the account.
+--  * admin_reset_device(p_register_id, p_clear_trial) and
+--    admin_reset_device_for_user(p_user_id, p_clear_trial) —
+--    owner-only: free the phone (mirror cleared too). The
+--    trial-used mark STAYS unless the owner explicitly asks
+--    to clear it (p_clear_trial); clearing it (or resetting
+--    a phone that never trialed) removes the register row.
+--  * admin_transfer_device(p_register_id, p_new_email) —
+--    owner-only: the same phone stays bound, only the
+--    account changes; trial history moves with it, so no
+--    second free trial. If the new email already has an
+--    account, the binding is attached to it immediately;
+--    otherwise it attaches when that email first signs in.
+--
+-- Owner accounts stay exempt both ways (never bind, never
+-- block, never registered). Guests never call any of this.
+-- Until this file runs, the app falls back to the previous
+-- behaviour exactly (old bind_device / start_trial /
+-- delete_own_account, Admin register page says "not set up").
+-- Idempotent: re-running this file is safe; the backfill
+-- never resurrects a device the owner reset (its profile
+-- mirror was cleared) and never clears a trial-used mark.
+
+-- Columns the register logic reads (v040/v041 add them too;
+-- repeated so this file also works on its own).
+alter table public.profiles
+  add column if not exists device_hash text;
+alter table public.profiles
+  add column if not exists trial_started_at timestamptz;
+alter table public.profiles
+  add column if not exists email text;
+
+-- The owner is exempt — clear any stale binding on owner rows.
+update public.profiles set device_hash = null
+ where is_owner and device_hash is not null;
+
+create unique index if not exists profiles_device_hash_key
+  on public.profiles (device_hash)
+  where device_hash is not null;
+
+-- ============ THE REGISTER ============
+create table if not exists public.device_register (
