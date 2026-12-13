@@ -1,0 +1,136 @@
+drop function if exists public.fill_profile_identity();
+-- Examly v043: Google name + email into the profile row
+-- (owner order 2026-12-13).
+-- Run ONCE in the Supabase SQL Editor (phone browser is fine).
+-- Safe to re-run (idempotent).
+--
+-- Why: a user who signs in with Google should have their real
+-- name and email on their profiles row, so the Settings Profile
+-- card and the Admin user Profile page show them. New sign-ups
+-- already get both from the on_auth_user_created trigger
+-- (supabase-v038.sql), but rows created earlier can still have
+-- an empty full_name — or the email sitting in the name field
+-- (the old fallback) — and profiles has no self-UPDATE policy,
+-- so the app cannot fix its own row.
+--
+-- This file adds:
+--   1) fill_profile_identity(): a no-parameter SECURITY DEFINER
+--      RPC the app calls after sign-in. It reads the caller's
+--      OWN auth.users row (email + Google display name from
+--      raw_user_meta_data 'full_name'/'name') and fills the
+--      profiles row ONLY where a field is empty — a name the
+--      user/owner already set is NEVER overwritten. A full_name
+--      that is just the email address counts as empty, so the
+--      real Google name replaces it. Returns 'filled' when a
+--      field changed, 'unchanged' otherwise. No parameters, so
+--      nobody can write another account's name or email.
+--   2) A one-time backfill doing the same for every existing
+--      profile row, so old empty-name users are fixed even
+--      before their next login.
+--
+-- Before this SQL runs the app's call simply 404s and sign-in
+-- proceeds exactly as before.
+
+-- 1) Fill-on-login RPC (own row only, empty fields only).
+create or replace function public.fill_profile_identity()
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  uid uuid := auth.uid();
+  auth_email text;
+  google_name text;
+  changed integer;
+begin
+  if uid is null then
+    return 'unchanged';
+  end if;
+
+  select u.email,
+         coalesce(
+           nullif(btrim(u.raw_user_meta_data ->> 'full_name'), ''),
+           nullif(btrim(u.raw_user_meta_data ->> 'name'), '')
+         )
+    into auth_email, google_name
+    from auth.users u
+   where u.id = uid;
+
+  if auth_email is null and google_name is null then
+    return 'unchanged';
+  end if;
+
+  update public.profiles p
+     set full_name = case
+           when google_name is not null
+            and (nullif(btrim(coalesce(p.full_name, '')), '') is null
+                 or lower(btrim(p.full_name)) = lower(coalesce(p.email, auth_email, '')))
+           then google_name
+           else p.full_name
+         end,
+         email = case
+           when nullif(btrim(coalesce(p.email, '')), '') is null
+           then auth_email
+           else p.email
+         end
+   where p.id = uid
+     and (
+       (google_name is not null
+        and (nullif(btrim(coalesce(p.full_name, '')), '') is null
+             or lower(btrim(p.full_name)) = lower(coalesce(p.email, auth_email, ''))))
+       or (auth_email is not null
+           and nullif(btrim(coalesce(p.email, '')), '') is null)
+     );
+
+  get diagnostics changed = row_count;
+  return case when changed > 0 then 'filled' else 'unchanged' end;
+end;
+$$;
+
+revoke all on function public.fill_profile_identity() from public;
+grant execute on function public.fill_profile_identity() to authenticated;
+
+-- 2) One-time backfill for existing rows (same rules: empty
+-- fields only, email-as-name counts as empty, never overwrite
+-- a real name).
+update public.profiles p
+   set full_name = case
+         when g.google_name is not null
+          and (nullif(btrim(coalesce(p.full_name, '')), '') is null
+               or lower(btrim(p.full_name)) = lower(coalesce(p.email, g.auth_email, '')))
+         then g.google_name
+         else p.full_name
+       end,
+       email = case
+         when nullif(btrim(coalesce(p.email, '')), '') is null
+         then g.auth_email
+         else p.email
+       end
+  from (
+    select u.id,
+           u.email as auth_email,
+           coalesce(
+             nullif(btrim(u.raw_user_meta_data ->> 'full_name'), ''),
+             nullif(btrim(u.raw_user_meta_data ->> 'name'), '')
+           ) as google_name
+      from auth.users u
+  ) g
+ where g.id = p.id
+   and (
+     (g.google_name is not null
+      and (nullif(btrim(coalesce(p.full_name, '')), '') is null
+           or lower(btrim(p.full_name)) = lower(coalesce(p.email, g.auth_email, ''))))
+     or (g.auth_email is not null
+         and nullif(btrim(coalesce(p.email, '')), '') is null)
+   );
+
+-- Verification (read-only): profiles still missing a name/email
+-- after the backfill (Google users should be 0; an account with
+-- no name in its auth metadata keeps whatever it had).
+select count(*) as profiles_missing_name
+  from public.profiles
+ where nullif(btrim(coalesce(full_name, '')), '') is null;
+select count(*) as profiles_missing_email
+  from public.profiles
+ where nullif(btrim(coalesce(email, '')), '') is null;
