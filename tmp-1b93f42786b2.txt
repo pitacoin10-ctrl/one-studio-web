@@ -1,0 +1,107 @@
+-- Examly v046: Active devices count — Guest + Google
+-- (owner order 2026-12-13).
+-- Run ONCE in the Supabase SQL Editor (phone browser is fine).
+--
+-- The owner wants to see in Admin how many devices are
+-- actually active: Guest-mode devices counted separately,
+-- Google-login devices counted separately, and the total.
+-- Only devices whose trial/access has NOT ended count as
+-- active — an expired trial or expired package drops out.
+--
+-- What this adds:
+--  * public.guest_devices — one row per phone that has used
+--    Guest mode:
+--        device_hash  SHA-256 hash of the Android ID (unique,
+--                     same hash as the Device Register); the
+--                     raw ID is never sent or stored
+--        first_seen   first Guest-mode use
+--        last_active  most recent Guest-mode use (the app
+--                     pings at most once a day)
+--    NO name, NO email — a guest has no account, so there is
+--    nothing else to store. RLS: only the owner may read the
+--    table directly; guests reach it only through the
+--    SECURITY DEFINER ping below, which can do nothing but
+--    upsert one hash row.
+--  * guest_device_ping(p_device_hash) — called by the app in
+--    Guest mode (anon, no login). It validates the hash
+--    shape (exactly 64 lowercase hex chars) and upserts the
+--    row, refreshing last_active. It returns nothing useful
+--    and reads nothing, so the anon grant cannot be used to
+--    see or change any other data. (Worst case abuse is
+--    inflating the guest count with invented hashes; the
+--    count is informational only and gates nothing.)
+--  * admin_active_device_counts() — owner-only, returns
+--    'guest|google|total':
+--      guest   guest_devices seen in the last 30 days (a
+--              guest has no trial/access expiry, so "active"
+--              for guests is this 30-day window)
+--      google  device_register rows still 'active' whose
+--              account CURRENTLY holds access — trial
+--              running or package/approved, not expired,
+--              not blocked, not deleted. Deleted/reset rows
+--              and expired accounts never count. The owner
+--              is never registered, so the owner's phone is
+--              never in this count.
+--      total   DISTINCT devices across both lists — a phone
+--              used both as guest and with Google counts
+--              once in the total (and once in each list).
+--
+-- Until this file runs, the Admin summary card shows a plain
+-- "not set up" note and guest pings fail silently — Guest
+-- mode and everything else work exactly as before.
+-- Idempotent: re-running this file is safe.
+
+-- ============ GUEST DEVICES ============
+create table if not exists public.guest_devices (
+  device_hash text primary key
+    check (device_hash ~ '^[0-9a-f]{64}$'),
+  first_seen timestamptz not null default now(),
+  last_active timestamptz not null default now()
+);
+create index if not exists guest_devices_last_active_idx
+  on public.guest_devices (last_active);
+
+alter table public.guest_devices enable row level security;
+drop policy if exists guest_devices_owner_select on public.guest_devices;
+create policy guest_devices_owner_select
+  on public.guest_devices
+  for select to authenticated
+  using (public.is_owner(auth.uid()));
+-- No insert/update/delete policies at all: the only write
+-- path is guest_device_ping() below (SECURITY DEFINER).
+
+-- ============ GUEST PING (anon, write-only) ============
+create or replace function public.guest_device_ping(p_device_hash text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  -- Only a real device hash shape is accepted; anything else
+  -- is silently ignored (the app never shows ping errors).
+  if p_device_hash is null
+     or p_device_hash !~ '^[0-9a-f]{64}$' then
+    return;
+  end if;
+  insert into public.guest_devices (device_hash)
+  values (p_device_hash)
+  on conflict (device_hash) do update
+    set last_active = now();
+end;
+$$;
+
+revoke all on function public.guest_device_ping(text) from public;
+grant execute on function public.guest_device_ping(text) to anon;
+grant execute on function public.guest_device_ping(text) to authenticated;
+
+-- ============ OWNER: ACTIVE COUNTS ============
+-- Returns 'guest|google|total'. Google devices must belong
+-- to an account that holds access right now — the same rule
+-- as has_access() minus the owner (never registered anyway):
+-- access_active and not past access_expires_at. A register
+-- row whose account was deleted ('deleted'), freed by the
+-- owner ('reset'), transferred but not yet claimed
+-- (user_id null), or whose trial/package expired does NOT
+-- count.
+create or replace function public.admin_active_device_counts()
