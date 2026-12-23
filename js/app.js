@@ -24,14 +24,23 @@
     speakLetter: true,
     speakNumber: true,
     speakOptions: true,
-    thinkTime: 10
+    thinkTime: 5
   };
+
+  // Owner order 2026-12-24: think time is a pick of 3, 5 or
+  // 10 seconds only — what Settings shows is exactly what the
+  // video countdown uses (no hidden 10s default anywhere).
+  function normalizeThinkTime(value) {
+    var n = parseInt(value, 10);
+    return (n === 3 || n === 5 || n === 10) ? n : 5;
+  }
 
   function loadUI() {
     try {
       var saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
       Object.keys(ui).forEach(function (k) { if (saved[k] !== undefined) ui[k] = saved[k]; });
     } catch (e) { /* ignore */ }
+    ui.thinkTime = normalizeThinkTime(ui.thinkTime);
   }
   function saveUI() {
     try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(ui)); } catch (e) { /* ignore */ }
@@ -325,6 +334,7 @@
       'Format: ' + (result.format || 'webm').toUpperCase() + ' (' + result.mimeType + ') · 1080×1920 · ' + questions.length + ' question' + (questions.length === 1 ? '' : 's') +
       '\nVideo length: ' + (result.durationMs / 1000).toFixed(1) + 's · rendered in ' + (result.renderMs / 1000).toFixed(1) + 's · file: ' + mb + ' MB' +
       '\n' + voiceNote + ' · template: ' + ui.template + ' · format: ' + ui.format +
+      ' · think time: ' + ui.thinkTime + 's' +
       '\n' + diagLine +
       (result.format === 'mp4'
         ? '\nOffline render: voice and picture are locked to one timeline — no drift.'
@@ -349,6 +359,11 @@
     var voiceFailed = 0;
     var voiceRequests = 0;
     var topic = $('videoTopic').value.trim() || ui.topic;
+    // Read the pick straight from Settings at render time, so the
+    // countdown in the video can never differ from what is shown.
+    ui.thinkTime = normalizeThinkTime($('thinkTime').value);
+    $('thinkTime').value = ui.thinkTime;
+    saveUI();
     setProgress(0, label + ' — preparing…');
     var prep = Promise.resolve();
     if (Gemini.hasVoice()) {
@@ -679,7 +694,7 @@
     bindSwitch('swSpeakOptions', 'speakOptions');
 
     $('thinkTime').addEventListener('change', function () {
-      ui.thinkTime = Math.max(2, Math.min(15, parseInt($('thinkTime').value, 10) || 10));
+      ui.thinkTime = normalizeThinkTime($('thinkTime').value);
       $('thinkTime').value = ui.thinkTime;
       saveUI();
     });

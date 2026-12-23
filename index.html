@@ -225,7 +225,13 @@
     <button type="button" class="btn-ghost" id="testKeyBtn">Test voice</button>
     <div class="voice-check-result" id="testKeyResult" aria-live="polite"></div>
     <label class="field-label" for="thinkTime">Think time (seconds)</label>
-    <input class="title-input" id="thinkTime" type="number" min="2" max="15" value="10" />
+    <select class="title-input" id="thinkTime">
+      <option value="3">3 seconds</option>
+      <option value="5" selected>5 seconds</option>
+      <option value="10">10 seconds</option>
+    </select>
+    <p class="hint">Countdown after the options are read, before the answer is shown.
+      The video uses exactly the time picked here.</p>
   </section>
 </main>
 
@@ -235,7 +241,7 @@
 <script src="js/gemini.js?v=batch5-20261223"></script>
 <script src="js/bank.js"></script>
 <script src="js/finance.js"></script>
-<script src="js/render.js"></script>
-<script src="js/app.js?v=batch5-20261223"></script>
+<script src="js/render.js?v=thinktime-20261224"></script>
+<script src="js/app.js?v=thinktime-20261224"></script>
 </body>
 </html>

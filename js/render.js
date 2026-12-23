@@ -1662,17 +1662,24 @@
      voice durations, then renders frame-by-frame offline — no
      realtime clock, so voice and picture cannot drift apart.
      Per question: question clip, 0.5s gap, options clip, 0.5s gap,
-     countdown (default 10s, tick each second + drumroll), answer
-     clip (ding on reveal), 0.8s tail. Intro voice holds the intro;
-     outro voice holds the end card. */
+     countdown (owner pick: 3, 5 or 10s — default 5s, tick each
+     second + drumroll), answer clip (ding on reveal), 0.8s tail.
+     Intro voice holds the intro; outro voice holds the end card. */
 
   var GAP_SECS = 0.5;
   var TAIL_SECS = 0.8;
 
+  // Think time is exactly the Settings pick (3 / 5 / 10 seconds).
+  // Anything else falls back to 5 — never a hidden 10.
+  function normalizeThinkTime(value) {
+    var n = parseInt(value, 10);
+    return (n === 3 || n === 5 || n === 10) ? n : 5;
+  }
+
   function buildTimeline(opts) {
     var N = window.OneStudioNarration;
     var questions = opts.questions || [];
-    var thinkTime = Math.max(2, Math.min(15, opts.thinkTime || 10));
+    var thinkTime = normalizeThinkTime(opts.thinkTime);
     var introSecs = INTRO_SECS;
     if (opts.introAudio) introSecs = Math.max(INTRO_SECS, 0.8 + opts.introAudio.duration + 0.3);
     var timeline = [];
@@ -2265,7 +2272,7 @@
 
   // opts: {
   //   questions, topic, templateName, format ('fast'|'classic'),
-  //   thinkTime (seconds, default 10 — app default), narrationSettings,
+  //   thinkTime (3, 5 or 10 seconds — Settings pick, default 5), narrationSettings,
   //   audio: [ { question, options, answer } AudioBuffer|null ],
   //   introAudio, outroAudio, introTagline,
   //   onProgress(fraction, statusText)
@@ -2294,7 +2301,7 @@
       var questions = opts.questions || [];
       if (!questions.length) return reject(new Error('No questions to render.'));
       var tpl = template(opts.templateName || 'Default');
-      var thinkTime = Math.max(2, Math.min(15, opts.thinkTime || 10));
+      var thinkTime = normalizeThinkTime(opts.thinkTime);
       var startedAt = performance.now();
 
       var canvas = document.createElement('canvas');
@@ -3151,13 +3158,14 @@
   // Static preview frame of one question (data URL) — used by the
   // Preview button's first paint before the 1-question video is ready.
   // For the Top 100 look the topic doubles as the header title.
-  function previewFrameDataURL(question, templateName, topic) {
+  function previewFrameDataURL(question, templateName, topic, thinkTime) {
     var canvas = document.createElement('canvas');
     canvas.width = W;
     canvas.height = H;
+    var tt = normalizeThinkTime(thinkTime);
     drawFrame(canvas.getContext('2d'), template(templateName || 'Default'), {
       question: question, index: 0, total: 1, topic: topic || '', title: topic || '',
-      phase: 'question', countdownLeft: 5, countdownTotal: 5
+      phase: 'question', countdownLeft: tt, countdownTotal: tt
     });
     return canvas.toDataURL('image/png');
   }
@@ -3171,6 +3179,7 @@
     renderVideo: renderVideo,
     renderVideoOffline: renderVideoOffline,
     buildTimeline: buildTimeline,
+    normalizeThinkTime: normalizeThinkTime,
     offlineSupported: offlineSupported,
     previewFrameDataURL: previewFrameDataURL,
     drawFrame: drawFrame,
