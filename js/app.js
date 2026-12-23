@@ -193,22 +193,15 @@
     return { speakNumber: ui.speakNumber, speakOptions: ui.speakOptions, speakLetter: ui.speakLetter };
   }
 
-  // Synthesize app-style voice: intro, then per question THREE
-  // clips (question / options / answer+explanation), then outro.
-  // Returns { intro, outro, perQuestion: [{question, options, answer}] }.
-  // Any failure falls back to silent for that clip and is reported.
-  function synthClip(text, audioCtx) {
-    if (!text) return Promise.resolve(null);
-    var problems = N.validateSpoken(text);
-    if (problems.length) console.warn('NarrationGuard:', problems.join('; '), '—', text);
-    return Gemini.synthesize(text)
-      .then(function (blob) { return Gemini.decodeWav(blob, audioCtx); })
-      .catch(function (err) {
-        console.warn('Voice clip failed:', err);
-        return null;
-      });
-  }
-
+  // Synthesize app-style voice in batches of 5 questions per ONE
+  // Gemini request (owner order 2026-12-23 — daily quota is about 20
+  // requests, so 10 questions must cost 2 requests, not 32). Each
+  // batch carries intro/outro when it is the first/last batch, and
+  // every question keeps its three app clips (question / options /
+  // answer) as separate turns split back on the long pauses.
+  // A batch whose text is unusually long is shrunk below 5 questions
+  // rather than risking a truncated generation. There is deliberately
+  // NO per-clip fallback: that would spend the quota this saves.
   function introText(questions, topic) {
     var label = topic && topic !== 'All topics' ? topic.toLowerCase() + ' ' : '';
     return 'Welcome to Money Quiz! ' + questions.length + ' ' + label +
@@ -225,52 +218,85 @@
     return 'CREDIT SCORE \u2022 DEBT \u2022 BUDGETING';
   }
 
+  var VOICE_BATCH_QUESTIONS = 5;
+  var VOICE_BATCH_MAX_CHARS = 2100;
+
+  function batchSegments(questions, topic, start, end) {
+    var segments = [];
+    if (start === 0) segments.push({ kind: 'intro', qi: -1, text: introText(questions, topic) });
+    for (var qi = start; qi < end; qi++) {
+      var settings = Object.assign({ index: qi }, narrationSettings());
+      segments.push({ kind: 'question', qi: qi, text: N.buildQuestionLine(questions[qi], settings) });
+      var options = N.buildOptionsLine(questions[qi], settings);
+      if (options) segments.push({ kind: 'options', qi: qi, text: options });
+      segments.push({ kind: 'answer', qi: qi, text: N.buildAnswerLine(questions[qi], settings) });
+    }
+    if (end === questions.length) segments.push({ kind: 'outro', qi: -1, text: outroText() });
+    return segments;
+  }
+
   function makeAudio(questions, topic, audioCtx, onStep) {
-    var perQuestion = [];
+    var perQuestion = questions.map(function () {
+      return { question: null, options: null, answer: null };
+    });
     var intro = null;
     var outro = null;
-    var chain = Promise.resolve();
-    if (Gemini.hasVoice()) {
-      chain = chain.then(function () {
-        if (onStep) onStep(0, questions.length, 'Making intro voice…');
-        return synthClip(introText(questions, topic), audioCtx)
-          .then(function (buf) { intro = buf; });
+    var requestCount = 0;
+    if (!Gemini.hasVoice()) {
+      return Promise.resolve({
+        intro: intro, outro: outro, perQuestion: perQuestion, requestCount: 0
       });
     }
-    questions.forEach(function (q, qi) {
+    var groups = [];
+    var start = 0;
+    while (start < questions.length) {
+      var end = Math.min(start + VOICE_BATCH_QUESTIONS, questions.length);
+      var segments = batchSegments(questions, topic, start, end);
+      var chars = segments.reduce(function (sum, seg) { return sum + seg.text.length; }, 0);
+      while (chars > VOICE_BATCH_MAX_CHARS && end - start > 1) {
+        end--;
+        segments = batchSegments(questions, topic, start, end);
+        chars = segments.reduce(function (sum, seg) { return sum + seg.text.length; }, 0);
+      }
+      groups.push({ start: start, end: end, segments: segments });
+      start = end;
+    }
+    var chain = Promise.resolve();
+    groups.forEach(function (group) {
       chain = chain.then(function () {
-        if (!Gemini.hasVoice()) {
-          perQuestion.push({ question: null, options: null, answer: null });
-          return;
-        }
-        var settings = Object.assign({ index: qi }, narrationSettings());
-        if (onStep) onStep(qi, questions.length,
-          'Making voice for question ' + (qi + 1) + ' of ' + questions.length + '…');
-        return synthClip(N.buildQuestionLine(q, settings), audioCtx)
-          .then(function (qBuf) {
-            return synthClip(N.buildOptionsLine(q, settings), audioCtx)
-              .then(function (oBuf) {
-                return synthClip(N.buildAnswerLine(q, settings), audioCtx)
-                  .then(function (aBuf) {
-                    perQuestion.push({ question: qBuf, options: oBuf, answer: aBuf });
-                  });
-              });
+        if (onStep) onStep(group.start, questions.length,
+          'Making voice for questions ' + (group.start + 1) + '–' + group.end +
+          ' of ' + questions.length + ' (1 Gemini request)…');
+        group.segments.forEach(function (seg) {
+          var problems = N.validateSpoken(seg.text);
+          if (problems.length) console.warn('NarrationGuard:', problems.join('; '), '—', seg.text);
+        });
+        requestCount++;
+        return Gemini.synthesizeBatchSegments(
+          group.segments.map(function (seg) { return seg.text; }), audioCtx)
+          .then(function (clips) {
+            clips.forEach(function (clip, i) {
+              var seg = group.segments[i];
+              if (seg.kind === 'intro') intro = clip;
+              else if (seg.kind === 'outro') outro = clip;
+              else perQuestion[seg.qi][seg.kind] = clip;
+            });
+          })
+          .catch(function (err) {
+            console.warn('Voice batch failed for questions ' +
+              (group.start + 1) + '–' + group.end + ':', err);
           });
       });
     });
-    if (Gemini.hasVoice()) {
-      chain = chain.then(function () {
-        if (onStep) onStep(questions.length, questions.length, 'Making outro voice…');
-        return synthClip(outroText(), audioCtx)
-          .then(function (buf) { outro = buf; });
-      });
-    }
     return chain.then(function () {
-      return { intro: intro, outro: outro, perQuestion: perQuestion };
+      return {
+        intro: intro, outro: outro,
+        perQuestion: perQuestion, requestCount: requestCount
+      };
     });
   }
 
-  function showResult(result, questions) {
+  function showResult(result, questions, voiceRequests) {
     // Defensive guard (render.js already rejects empty blobs): never show
     // a player + download button for a 0-byte file.
     if (!result.blob || !result.blob.size) {
@@ -286,7 +312,9 @@
     dl.download = 'one-studio-video-' + questions.length + 'q.' + (result.format || 'webm');
     dl.hidden = false;
     var mb = (result.blob.size / 1048576).toFixed(2);
-    var voiceNote = Gemini.hasVoice() ? 'voice: Gemini TTS' : 'voice: silent (no password set)';
+    var voiceNote = Gemini.hasVoice()
+      ? 'voice: Gemini TTS (' + (voiceRequests || 0) + ' request' + (voiceRequests === 1 ? '' : 's') + ', up to 5 questions per request)'
+      : 'voice: silent (no password set)';
     var diagLine = 'Recorder: ' + (result.recorderMimeType || result.mimeType) +
       ' · ' + (result.chunks || 0) + ' chunks' +
       (result.bytesPerSecond ? ' · ' + (result.bytesPerSecond / 1024).toFixed(0) + ' KB/s' : '') +
@@ -319,6 +347,7 @@
     var introAudio = null;
     var outroAudio = null;
     var voiceFailed = 0;
+    var voiceRequests = 0;
     var topic = $('videoTopic').value.trim() || ui.topic;
     setProgress(0, label + ' — preparing…');
     var prep = Promise.resolve();
@@ -330,6 +359,7 @@
         audio = a.perQuestion;
         introAudio = a.intro;
         outroAudio = a.outro;
+        voiceRequests = a.requestCount || 0;
         voiceFailed = a.perQuestion.filter(function (x) {
           return !x.question && !x.options && !x.answer;
         }).length;
@@ -351,7 +381,7 @@
         onProgress: function (frac, status) { setProgress(0.3 + frac * 0.7, status); }
       });
     }).then(function (result) {
-      showResult(result, questions);
+      showResult(result, questions, voiceRequests);
       if (voiceFailed) toast('Voice failed for ' + voiceFailed + ' question(s) — those parts are silent.');
       else toast('Video ready.');
       return result;

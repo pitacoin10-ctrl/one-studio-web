@@ -12,6 +12,7 @@
 
   var SAMPLE_RATE = 24000;
 
+  var BATCH_MODEL = 'gemini-3.8-flash-tts';
   var MODELS = [
     'gemini-2.5-flash-preview-tts',
     'gemini-2.5-pro-preview-tts'
@@ -188,6 +189,267 @@
     return next();
   }
 
+
+  /* ---------- batch voice: 5 questions in ONE Gemini request ----------
+     Owner order 2026-12-23: Gemini quota is about 20 requests/day, so
+     one request must carry 5 questions. Proven live the same night:
+     gemini-3.8-flash-tts, 15 turns (question / options / answer x5),
+     one <long pause> between turns, returned one WAV whose 14 long
+     silences split cleanly back into the 15 clips. The old 2.5 model
+     in one long text collapsed in volume after the first segment, so
+     batch voice always uses 3.8 and never falls back to another model
+     (a fallback would spend a second request). */
+  function synthesizeBatchViaWorkerOnce(segments, voice, token) {
+    return fetch(WORKER_URL + '/tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+      body: JSON.stringify({ segments: segments, model: BATCH_MODEL, voice: voice })
+    }).then(function (resp) {
+      if (resp.ok) return resp.blob();
+      return resp.json().catch(function () { return {}; }).then(function (json) {
+        var err = new Error(json.error || ('Voice server HTTP ' + resp.status));
+        err.status = resp.status;
+        throw err;
+      });
+    });
+  }
+
+  function synthesizeBatchViaWorker(segments, voice) {
+    return workerLogin().then(function (token) {
+      return synthesizeBatchViaWorkerOnce(segments, voice, token).catch(function (err) {
+        if (err.status !== 401) throw err;
+        try { localStorage.removeItem(TOKEN_STORAGE); } catch (e) { /* blocked */ }
+        return workerLogin().then(function (fresh) {
+          return synthesizeBatchViaWorkerOnce(segments, voice, fresh);
+        });
+      });
+    });
+  }
+
+  function pcmBytesFromBase64(base64) {
+    var binary = atob(base64);
+    var bytes = new Uint8Array(binary.length);
+    for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    // 3.8 may return a WAV container instead of raw PCM; strip it.
+    if (bytes.length > 44 && bytes[0] === 0x52 && bytes[1] === 0x49 &&
+        bytes[2] === 0x46 && bytes[3] === 0x46) {
+      var view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      var off = 12;
+      while (off + 8 <= bytes.length) {
+        var id = String.fromCharCode(bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]);
+        var size = view.getUint32(off + 4, true);
+        if (id === 'data') return bytes.slice(off + 8, off + 8 + size);
+        off += 8 + size + (size % 2);
+      }
+    }
+    return bytes;
+  }
+
+  function wavBlobFromPcmBytes(bytes) {
+    var header = new ArrayBuffer(44);
+    var view = new DataView(header);
+    function wstr(off, str) { for (var i = 0; i < str.length; i++) view.setUint8(off + i, str.charCodeAt(i)); }
+    wstr(0, 'RIFF'); view.setUint32(4, 36 + bytes.length, true); wstr(8, 'WAVE');
+    wstr(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true); view.setUint32(24, SAMPLE_RATE, true);
+    view.setUint32(28, SAMPLE_RATE * 2, true); view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true); wstr(36, 'data'); view.setUint32(40, bytes.length, true);
+    return new Blob([header, bytes], { type: 'audio/wav' });
+  }
+
+  function batchContent(segments) {
+    return segments.map(function (segment, i) {
+      return {
+        type: 'text',
+        text: i === segments.length - 1 ? segment : segment + ' <long pause>',
+        annotations: [{
+          type: 'speech_metadata',
+          speaker: 'Speaker ' + (1 + (i % 2)),
+          style: 'Clear, friendly quiz host, steady pace'
+        }]
+      };
+    });
+  }
+
+  function synthesizeBatchDirect(segments, voice, apiKey) {
+    return fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+      body: JSON.stringify({
+        model: BATCH_MODEL,
+        input: [{ type: 'user_input', content: batchContent(segments) }],
+        response_format: { type: 'audio' },
+        generation_config: {
+          speech_config: {
+            speakers: [
+              { speaker: 'Speaker 1', voice: voice },
+              { speaker: 'Speaker 2', voice: voice }
+            ]
+          }
+        }
+      })
+    }).then(function (resp) {
+      if (!resp.ok) throw new Error('Gemini HTTP ' + resp.status);
+      return resp.json();
+    }).then(function (json) {
+      var blocks = [];
+      (json.steps || []).forEach(function (step) {
+        (step.content || []).forEach(function (item) {
+          if (item.type === 'audio' && item.data) blocks.push(pcmBytesFromBase64(item.data));
+        });
+      });
+      if (!blocks.length) throw new Error('Gemini returned no audio');
+      var total = blocks.reduce(function (sum, b) { return sum + b.length; }, 0);
+      var joined = new Uint8Array(total);
+      var at = 0;
+      blocks.forEach(function (b) { joined.set(b, at); at += b.length; });
+      return wavBlobFromPcmBytes(joined);
+    });
+  }
+
+  // One request for a whole batch of narration segments. No model
+  // fallback: a second attempt would spend another daily request.
+  function synthesizeBatch(segments, opts) {
+    opts = opts || {};
+    var clean = (segments || []).map(function (t) { return String(t || '').trim(); })
+      .filter(function (t) { return t.length > 0; });
+    if (!clean.length) return Promise.reject(new Error('No narration text for voice batch.'));
+    var apiKey = opts.apiKey || getKey();
+    var useWorker = !opts.apiKey && Boolean(getPassword());
+    if (!useWorker && !apiKey) {
+      return Promise.reject(new Error('No voice set — add the voice password in Settings, or render silent.'));
+    }
+    var voice = opts.voice || getVoice();
+    return useWorker
+      ? synthesizeBatchViaWorker(clean, voice)
+      : synthesizeBatchDirect(clean, voice, apiKey);
+  }
+
+  /* Split one batch WAV back into its segment clips on the long
+     silences. The <long pause> separators measured 1.18-1.98s in the
+     live test while natural sentence pauses stayed under 0.95s, so
+     the splitter picks exactly (segments - 1) boundaries, scoring
+     each candidate silence by length and by how close it sits to the
+     position the segment text lengths predict. If it cannot find
+     enough boundaries it throws instead of guessing a cut — a wrong
+     cut is what put options C/D after the answer in the old sample. */
+  function splitBatchBuffer(buffer, texts, audioCtx) {
+    var count = texts.length;
+    if (count === 1) return [buffer];
+    var sr = buffer.sampleRate;
+    var channels = buffer.numberOfChannels;
+    var frames = buffer.length;
+    var mono = new Float32Array(frames);
+    for (var c = 0; c < channels; c++) {
+      var data = buffer.getChannelData(c);
+      for (var i = 0; i < frames; i++) mono[i] += data[i] / channels;
+    }
+    var totalRms = 0;
+    for (var j = 0; j < frames; j++) totalRms += mono[j] * mono[j];
+    totalRms = Math.sqrt(totalRms / Math.max(1, frames));
+    if (totalRms < 0.03) {
+      throw new Error('Batch voice came back too quiet (volume collapsed) — not using it.');
+    }
+    var win = Math.max(1, Math.round(sr * 0.02));
+    var windows = Math.floor(frames / win);
+    var rms = new Float32Array(windows);
+    for (var w = 0; w < windows; w++) {
+      var sum = 0;
+      for (var k = 0; k < win; k++) { var v = mono[w * win + k]; sum += v * v; }
+      rms[w] = Math.sqrt(sum / win);
+    }
+    var threshold = 0.012;
+    var duration = buffer.duration;
+    var runs = [];
+    var runStart = -1;
+    for (var r = 0; r <= windows; r++) {
+      var silent = r < windows && rms[r] < threshold;
+      if (silent && runStart < 0) runStart = r;
+      if (!silent && runStart >= 0) {
+        var start = runStart * 0.02;
+        var end = r * 0.02;
+        if (end - start >= 0.6 && start > 0.25 && end < duration - 0.25) {
+          runs.push({ start: start, end: end, mid: (start + end) / 2, len: end - start });
+        }
+        runStart = -1;
+      }
+    }
+    var need = count - 1;
+    if (runs.length < need) {
+      throw new Error('Batch voice split failed: found ' + runs.length +
+        ' long pauses, needed ' + need + '.');
+    }
+    var weights = texts.map(function (t) { return String(t).length + 12; });
+    var totalWeight = weights.reduce(function (a, b) { return a + b; }, 0);
+    var expected = [];
+    var acc = 0;
+    for (var e = 0; e < need; e++) {
+      acc += weights[e];
+      expected.push((acc / totalWeight) * duration);
+    }
+    // Dynamic programming: choose `need` runs in order, each clip at
+    // least 0.7s, maximising silence length + expected-position fit.
+    var memo = {};
+    function best(idx, chosen, lastCut) {
+      if (chosen === need) return { score: 0, picks: [] };
+      if (idx >= runs.length) return null;
+      if (runs.length - idx < need - chosen) return null;
+      var key = idx + '|' + chosen + '|' + Math.round(lastCut * 10);
+      if (memo[key]) return memo[key];
+      var skip = best(idx + 1, chosen, lastCut);
+      var take = null;
+      if (runs[idx].mid - lastCut >= 0.7 &&
+          duration - runs[idx].mid >= 0.7 * (need - chosen)) {
+        var rest = best(idx + 1, chosen + 1, runs[idx].mid);
+        if (rest) {
+          var fit = Math.abs(runs[idx].mid - expected[chosen]) / duration;
+          take = {
+            score: Math.min(runs[idx].len, 1.8) - fit * 2 + rest.score,
+            picks: [runs[idx]].concat(rest.picks)
+          };
+        }
+      }
+      var winner = take && (!skip || take.score > skip.score) ? take : skip;
+      memo[key] = winner;
+      return winner;
+    }
+    var chosenRuns = best(0, 0, 0);
+    if (!chosenRuns || chosenRuns.picks.length !== need) {
+      throw new Error('Batch voice split failed: no clean cut points.');
+    }
+    var cuts = [0].concat(chosenRuns.picks.map(function (run) { return run.mid; }), [duration]);
+    var clips = [];
+    for (var s = 0; s < count; s++) {
+      var from = cuts[s];
+      var to = cuts[s + 1];
+      // Trim separator silence, keeping a small pad.
+      var firstWin = Math.max(0, Math.floor(from / 0.02));
+      var lastWin = Math.min(windows - 1, Math.ceil(to / 0.02));
+      while (firstWin < lastWin && rms[firstWin] < threshold) firstWin++;
+      while (lastWin > firstWin && rms[lastWin] < threshold) lastWin--;
+      var clipFrom = Math.max(from, firstWin * 0.02 - 0.08);
+      var clipTo = Math.min(to, (lastWin + 1) * 0.02 + 0.08);
+      if (clipTo - clipFrom < 0.4) {
+        throw new Error('Batch voice split failed: segment ' + (s + 1) + ' is empty.');
+      }
+      var startFrame = Math.floor(clipFrom * sr);
+      var endFrame = Math.min(frames, Math.ceil(clipTo * sr));
+      var clip = audioCtx.createBuffer(channels, endFrame - startFrame, sr);
+      for (var ch = 0; ch < channels; ch++) {
+        clip.copyToChannel(buffer.getChannelData(ch).slice(startFrame, endFrame), ch);
+      }
+      clips.push(clip);
+    }
+    return clips;
+  }
+
+  // Synthesize a batch and split it into one AudioBuffer per segment.
+  function synthesizeBatchSegments(texts, audioCtx, opts) {
+    return synthesizeBatch(texts, opts)
+      .then(function (blob) { return decodeWav(blob, audioCtx); })
+      .then(function (buffer) { return splitBatchBuffer(buffer, texts, audioCtx); });
+  }
+
   // Decode a WAV blob to an AudioBuffer for mixing into the render.
   function decodeWav(blob, audioCtx) {
     return blob.arrayBuffer().then(function (buf) { return audioCtx.decodeAudioData(buf); });
@@ -216,6 +478,10 @@
     getVoice: getVoice,
     setVoice: setVoice,
     synthesize: synthesize,
+    BATCH_MODEL: BATCH_MODEL,
+    synthesizeBatch: synthesizeBatch,
+    splitBatchBuffer: splitBatchBuffer,
+    synthesizeBatchSegments: synthesizeBatchSegments,
     decodeWav: decodeWav,
     testKey: testKey
   };
