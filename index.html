@@ -207,17 +207,22 @@
   <!-- ============ Settings ============ -->
   <section class="card">
     <h2>Settings</h2>
-    <label class="field-label" for="geminiKey">Gemini TTS key</label>
+    <label class="field-label" for="voicePassword">Voice password</label>
+    <input class="title-input" id="voicePassword" type="password" autocomplete="off"
+           placeholder="Your voice password — key stays hidden on the server" />
+    <p class="hint">The Gemini key is hidden on your Cloudflare voice server — it never
+      comes to this page. Type your voice password once; it is saved in this browser
+      only and used to log in to the voice server.</p>
+    <label class="field-label" for="geminiKey">Gemini TTS key (backup only)</label>
     <input class="title-input" id="geminiKey" type="password" autocomplete="off"
-           placeholder="AI Studio key — stays in this browser only" />
-    <p class="hint">The key is saved in this browser only (localStorage). It is sent to Google
-      only when making a voice, never anywhere else. Without a key, videos render with
+           placeholder="Optional backup — leave empty when using the password" />
+    <p class="hint">Backup route only. Without a password or a key, videos render with
       a silent track — the picture and timing still work.</p>
     <label class="field-label" for="voiceSelect">Voice</label>
     <select class="title-input" id="voiceSelect"></select>
     <label class="field-label" for="modelSelect">TTS model</label>
     <select class="title-input" id="modelSelect"></select>
-    <button type="button" class="btn-ghost" id="testKeyBtn">Test key</button>
+    <button type="button" class="btn-ghost" id="testKeyBtn">Test voice</button>
     <div class="voice-check-result" id="testKeyResult" aria-live="polite"></div>
     <label class="field-label" for="thinkTime">Think time (seconds)</label>
     <input class="title-input" id="thinkTime" type="number" min="2" max="15" value="5" />

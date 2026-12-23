@@ -1,10 +1,11 @@
-/* One Studio Web v1 — Gemini TTS client (browser only).
-   The API key is stored in this browser only (localStorage) and is sent
-   to Google — and nowhere else — when making a voice. No key = silent
-   track; the picture and timing still render.
-   Model chain: try the selected model, fall back to the next one on error.
-   Gemini returns 16-bit PCM mono at 24000 Hz; we wrap it in a WAV blob
-   so it can be played and mixed into the render. */
+/* One Studio Web — Gemini TTS client.
+   Preferred route: the owner's Cloudflare Worker (one-studio-voice)
+   holds the Gemini key as a secret; this page only sends the text and
+   the owner's voice password login, and receives a WAV back. The key
+   never reaches the browser.
+   Backup route: a key pasted in Settings (localStorage, this browser
+   only) sent straight to Google, as before.
+   Model chain: try the selected model, fall back to the next one on error. */
 
 (function () {
   'use strict';
@@ -21,7 +22,11 @@
     'Zephyr', 'Leda', 'Callirrhoe', 'Autonoe', 'Enceladus'
   ];
 
+  var WORKER_URL = 'https://one-studio-voice.shahid-saaqib.workers.dev';
+
   var KEY_STORAGE = 'one-studio-web-gemini-key';
+  var PASSWORD_STORAGE = 'one-studio-web-voice-password';
+  var TOKEN_STORAGE = 'one-studio-web-voice-token';
   var MODEL_STORAGE = 'one-studio-web-gemini-model';
   var VOICE_STORAGE = 'one-studio-web-gemini-voice';
 
@@ -30,6 +35,62 @@
   }
   function setKey(key) {
     try { localStorage.setItem(KEY_STORAGE, key || ''); } catch (e) { /* blocked */ }
+  }
+  function getPassword() {
+    try { return localStorage.getItem(PASSWORD_STORAGE) || ''; } catch (e) { return ''; }
+  }
+  function setPassword(pw) {
+    try {
+      localStorage.setItem(PASSWORD_STORAGE, pw || '');
+      localStorage.removeItem(TOKEN_STORAGE);
+    } catch (e) { /* blocked */ }
+  }
+  // Voice is available when the Worker password is set, or a backup key is.
+  function hasVoice() { return Boolean(getPassword() || getKey()); }
+
+  function workerLogin() {
+    var cached = '';
+    try { cached = localStorage.getItem(TOKEN_STORAGE) || ''; } catch (e) { /* blocked */ }
+    if (cached) return Promise.resolve(cached);
+    return fetch(WORKER_URL + '/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: getPassword() })
+    }).then(function (resp) {
+      return resp.json().catch(function () { return {}; }).then(function (json) {
+        if (!resp.ok || !json.token) throw new Error(json.error || ('Voice login HTTP ' + resp.status));
+        try { localStorage.setItem(TOKEN_STORAGE, json.token); } catch (e) { /* blocked */ }
+        return json.token;
+      });
+    });
+  }
+
+  function synthesizeViaWorkerOnce(text, model, voice, token) {
+    return fetch(WORKER_URL + '/tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+      body: JSON.stringify({ text: text, model: model, voice: voice })
+    }).then(function (resp) {
+      if (resp.ok) return resp.blob();
+      return resp.json().catch(function () { return {}; }).then(function (json) {
+        var err = new Error(json.error || ('Voice server HTTP ' + resp.status));
+        err.status = resp.status;
+        throw err;
+      });
+    });
+  }
+
+  function synthesizeViaWorker(text, model, voice) {
+    return workerLogin().then(function (token) {
+      return synthesizeViaWorkerOnce(text, model, voice, token).catch(function (err) {
+        if (err.status !== 401) throw err;
+        // Token expired — clear it, log in again, retry once.
+        try { localStorage.removeItem(TOKEN_STORAGE); } catch (e) { /* blocked */ }
+        return workerLogin().then(function (fresh) {
+          return synthesizeViaWorkerOnce(text, model, voice, fresh);
+        });
+      });
+    });
   }
   function getModel() {
     try { return localStorage.getItem(MODEL_STORAGE) || MODELS[0]; } catch (e) { return MODELS[0]; }
@@ -103,7 +164,10 @@
   function synthesize(text, opts) {
     opts = opts || {};
     var apiKey = opts.apiKey || getKey();
-    if (!apiKey) return Promise.reject(new Error('No Gemini key set — add one in Settings, or render silent.'));
+    var useWorker = !opts.apiKey && Boolean(getPassword());
+    if (!useWorker && !apiKey) {
+      return Promise.reject(new Error('No voice set — add the voice password in Settings, or render silent.'));
+    }
     var voice = opts.voice || getVoice();
     var models = [];
     var preferred = opts.model || getModel();
@@ -113,7 +177,10 @@
     function next() {
       if (attempt >= models.length) return Promise.reject(new Error('All Gemini TTS models failed.'));
       var model = models[attempt++];
-      return synthesizeOnce(text, model, voice, apiKey).catch(function (err) {
+      var call = useWorker
+        ? synthesizeViaWorker(text, model, voice)
+        : synthesizeOnce(text, model, voice, apiKey);
+      return call.catch(function (err) {
         if (attempt < models.length) return next();
         throw err;
       });
@@ -128,9 +195,10 @@
 
   // Small key test: synthesize one short word. Resolves true/false-ish.
   function testKey(apiKey) {
-    return synthesize('Hello.', { apiKey: apiKey || getKey() })
-      .then(function () { return { ok: true, message: 'Key works — voice played back from Gemini.' }; })
-      .catch(function (err) { return { ok: false, message: 'Key test failed: ' + err.message }; });
+    var opts = apiKey ? { apiKey: apiKey } : {};
+    return synthesize('Hello.', opts)
+      .then(function () { return { ok: true, message: 'Voice works — sound came back from the voice server.' }; })
+      .catch(function (err) { return { ok: false, message: 'Voice test failed: ' + err.message }; });
   }
 
   window.OneStudioGemini = {
@@ -139,6 +207,10 @@
     SAMPLE_RATE: SAMPLE_RATE,
     getKey: getKey,
     setKey: setKey,
+    getPassword: getPassword,
+    setPassword: setPassword,
+    hasVoice: hasVoice,
+    WORKER_URL: WORKER_URL,
     getModel: getModel,
     setModel: setModel,
     getVoice: getVoice,

@@ -201,7 +201,7 @@
     var chain = Promise.resolve();
     questions.forEach(function (q, qi) {
       chain = chain.then(function () {
-        if (!Gemini.getKey()) { results.push({ narration: null, answer: null }); return; }
+        if (!Gemini.hasVoice()) { results.push({ narration: null, answer: null }); return; }
         var nText = N.buildNarration(q, Object.assign({ index: qi }, narrationSettings()));
         var aText = N.buildAnswerLine(q, narrationSettings());
         if (onStep) onStep(qi, questions.length, 'Making voice for question ' + (qi + 1) + ' of ' + questions.length + '…');
@@ -236,7 +236,7 @@
     dl.download = 'one-studio-video-' + questions.length + 'q.webm';
     dl.hidden = false;
     var mb = (result.blob.size / 1048576).toFixed(2);
-    var voiceNote = Gemini.getKey() ? 'voice: Gemini TTS' : 'voice: silent (no key set)';
+    var voiceNote = Gemini.hasVoice() ? 'voice: Gemini TTS' : 'voice: silent (no password set)';
     var diagLine = 'Recorder: ' + (result.recorderMimeType || result.mimeType) +
       ' · ' + (result.chunks || 0) + ' chunks' +
       (result.bytesPerSecond ? ' · ' + (result.bytesPerSecond / 1024).toFixed(0) + ' KB/s' : '') +
@@ -267,7 +267,7 @@
     var voiceFailed = 0;
     setProgress(0, label + ' — preparing…');
     var prep = Promise.resolve();
-    if (Gemini.getKey()) {
+    if (Gemini.hasVoice()) {
       audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       prep = makeAudio(questions, audioCtx, function (qi, total, msg) {
         setProgress((qi / total) * 0.3, msg);
@@ -382,7 +382,7 @@
             results.push({ question: bufs[0], answer: bufs[1] });
           }).catch(function () { results.push({ question: null, answer: null }); });
         }
-        if (!Gemini.getKey()) { results.push({ question: null, answer: null }); return; }
+        if (!Gemini.hasVoice()) { results.push({ question: null, answer: null }); return; }
         var qText = Fin.questionSpeech(item, lang, ii);
         var aText = Fin.answerSpeech(item, lang);
         if (onStep) onStep(ii, items.length, 'Making voice for number ' + (ii + 1) + ' of ' + items.length + '…');
@@ -421,7 +421,7 @@
     dl.download = 'finance-video-' + items.length + 'q.webm';
     dl.hidden = false;
     var mb = (result.blob.size / 1048576).toFixed(2);
-    var voiceNote = Gemini.getKey() ? 'voice: Gemini TTS' : 'voice: silent (no key set)';
+    var voiceNote = Gemini.hasVoice() ? 'voice: Gemini TTS' : 'voice: silent (no password set)';
     var diagLine = 'Recorder: ' + (result.recorderMimeType || result.mimeType) +
       ' · ' + (result.chunks || 0) + ' chunks' +
       (result.bytesPerSecond ? ' · ' + (result.bytesPerSecond / 1024).toFixed(0) + ' KB/s' : '') +
@@ -465,7 +465,7 @@
     var voiceFailed = 0;
     finSetProgress(0, label + ' — preparing…');
     var prep = Promise.resolve();
-    if (Gemini.getKey() || Array.isArray(window.__financeAudio)) {
+    if (Gemini.hasVoice() || Array.isArray(window.__financeAudio)) {
       audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       prep = makeFinanceAudio(items, finState.lang, audioCtx, function (ii, total, msg) {
         finSetProgress((ii / total) * 0.3, msg);
@@ -594,7 +594,7 @@
 
     $('voiceCheckBtn').addEventListener('click', function () {
       var out = $('voiceCheckResult');
-      if (!Gemini.getKey()) { out.textContent = 'No Gemini key set — add one in Settings to hear a voice check.'; return; }
+      if (!Gemini.hasVoice()) { out.textContent = 'No voice password set — add one in Settings to hear a voice check.'; return; }
       out.textContent = 'Checking voice…';
       Gemini.synthesize('Question 1. What is the chemical symbol of sodium? Option A: Na. The correct answer is A, Na.')
         .then(function (blob) {
@@ -656,13 +656,15 @@
 
     // Settings.
     fillSelects();
+    $('voicePassword').value = Gemini.getPassword();
+    $('voicePassword').addEventListener('input', function () { Gemini.setPassword($('voicePassword').value.trim()); });
     $('geminiKey').value = Gemini.getKey();
     $('geminiKey').addEventListener('input', function () { Gemini.setKey($('geminiKey').value.trim()); });
     $('voiceSelect').addEventListener('change', function () { Gemini.setVoice($('voiceSelect').value); });
     $('modelSelect').addEventListener('change', function () { Gemini.setModel($('modelSelect').value); });
     $('testKeyBtn').addEventListener('click', function () {
       var out = $('testKeyResult');
-      out.textContent = 'Testing key…';
+      out.textContent = 'Testing voice…';
       Gemini.testKey().then(function (r) { out.textContent = r.message; });
     });
 
