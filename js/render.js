@@ -316,6 +316,113 @@
     ctx.closePath();
   }
 
+  /* ---------- Money Quiz channel intro + logo (owner 2026-12-23) ----------
+     Style 3 "Clean Corporate Chart" chosen by owner: rising chart bars
+     + arrow, MONEY QUIZ name letter by letter, USA tagline. Plays at
+     the start of EVERY rendered video (quiz + finance); the logo pill
+     stays on every quiz frame so the channel name is always visible.
+     Content is USA-only, so the tagline is credit/debt/budgeting. */
+  var INTRO_SECS = 3.6;
+  function clamp01(x) { return Math.max(0, Math.min(1, x)); }
+  function easeOut(x) { x = clamp01(x); return 1 - Math.pow(1 - x, 3); }
+  function backOut(x) {
+    x = clamp01(x); var c = 1.70158;
+    return 1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2);
+  }
+  function drawChannelLogo(ctx, cx, y) {
+    ctx.save();
+    ctx.font = '800 40px system-ui, sans-serif';
+    var tw = ctx.measureText('MONEY QUIZ').width;
+    var w = 150 + tw + 34, h = 78, x = cx - w / 2;
+    ctx.fillStyle = 'rgba(8,20,48,0.88)';
+    roundRect(ctx, x, y, w, h, h / 2); ctx.fill();
+    ctx.strokeStyle = '#f5b731'; ctx.lineWidth = 3;
+    roundRect(ctx, x, y, w, h, h / 2); ctx.stroke();
+    var cols = ['#f5b731', '#22c55e', '#93c5fd'], hs = [20, 34, 50];
+    for (var i = 0; i < 3; i++) {
+      ctx.fillStyle = cols[i];
+      roundRect(ctx, x + 30 + i * 26, y + h - 16 - hs[i], 18, hs[i], 5); ctx.fill();
+    }
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.moveTo(x + 112, y + 30); ctx.lineTo(x + 132, y + 16); ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.moveTo(x + 132, y + 16); ctx.lineTo(x + 116, y + 17); ctx.lineTo(x + 125, y + 31); ctx.closePath(); ctx.fill();
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    var tx = x + 150, word = 'MONEY QUIZ';
+    for (var j = 0; j < word.length; j++) {
+      ctx.fillStyle = j >= 6 ? '#f5b731' : '#ffffff';
+      ctx.fillText(word[j], tx, y + h / 2 + 2);
+      tx += ctx.measureText(word[j]).width;
+    }
+    ctx.restore();
+  }
+  function drawIntroFrame(ctx, t) {
+    var grad = ctx.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, '#14326e'); grad.addColorStop(1, '#0a3a34');
+    ctx.fillStyle = grad; ctx.fillRect(0, 0, W, H);
+    var glow = ctx.createRadialGradient(W / 2, 620, 60, W / 2, 620, 780);
+    glow.addColorStop(0, 'rgba(56,110,220,0.55)'); glow.addColorStop(1, 'rgba(56,110,220,0)');
+    ctx.fillStyle = glow; ctx.fillRect(0, 0, W, 1400);
+    // Rising chart bars + arrow (Style 3).
+    var heights = [150, 255, 380], cols = ['#f5b731', '#22c55e', '#93c5fd'], baseY = 860;
+    for (var i = 0; i < 3; i++) {
+      var pr = easeOut((t - i * 0.18) / 0.9);
+      var bh = Math.max(12, heights[i] * pr), bx = W / 2 - 190 + i * 142;
+      ctx.fillStyle = cols[i];
+      roundRect(ctx, bx, baseY - bh, 94, bh, 16); ctx.fill();
+    }
+    ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 6;
+    ctx.beginPath(); ctx.moveTo(W / 2 - 245, baseY + 6); ctx.lineTo(W / 2 + 275, baseY + 6); ctx.stroke();
+    var ap = easeOut((t - 0.85) / 0.7);
+    if (ap > 0) {
+      var x0 = W / 2 - 220, y0 = 790, x1 = x0 + 490 * ap, y1 = y0 - 300 * ap;
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 12; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+      if (ap > 0.85) {
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x1 - 56, y1 + 4); ctx.lineTo(x1 - 14, y1 + 50); ctx.closePath(); ctx.fill();
+      }
+    }
+    // Channel name, letter by letter.
+    ctx.font = '800 118px system-ui, sans-serif';
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    var word = 'MONEY QUIZ', total = 0, widths = [];
+    for (var k = 0; k < word.length; k++) { widths.push(ctx.measureText(word[k]).width + 8); total += widths[k]; }
+    var x = (W - total) / 2;
+    for (var m = 0; m < word.length; m++) {
+      var lp = backOut((t - 1.0 - m * 0.07) / 0.55);
+      if (lp > 0.01) {
+        ctx.globalAlpha = clamp01(lp);
+        ctx.fillStyle = m >= 6 ? '#f5b731' : '#ffffff';
+        ctx.fillText(word[m], x, 1030 + (1 - lp) * 70);
+        ctx.globalAlpha = 1;
+      }
+      x += widths[m];
+    }
+    // Tagline + green rule.
+    var tp = easeOut((t - 1.9) / 0.7);
+    if (tp > 0) {
+      var lw = 700 * easeOut((t - 1.65) / 0.8);
+      ctx.fillStyle = 'rgba(34,197,94,' + (0.9 * tp) + ')';
+      roundRect(ctx, W / 2 - lw / 2, 1078, lw, 8, 4); ctx.fill();
+      ctx.globalAlpha = tp;
+      ctx.fillStyle = '#c9d4f5';
+      ctx.font = '700 42px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('CREDIT SCORE  •  DEBT  •  BUDGETING', W / 2, 1160 + (1 - tp) * 24);
+      ctx.globalAlpha = 1;
+    }
+    // Shine sweep.
+    var sp = clamp01((t - 2.3) / 1.1);
+    if (sp > 0 && sp < 1) {
+      var sx = -500 + (W + 700) * sp;
+      ctx.fillStyle = 'rgba(255,255,255,0.10)';
+      ctx.beginPath();
+      ctx.moveTo(sx, 0); ctx.lineTo(sx + 260, 0); ctx.lineTo(sx + 40, H); ctx.lineTo(sx - 220, H);
+      ctx.closePath(); ctx.fill();
+    }
+  }
+
   /* ---------- one frame ---------- */
 
   // phase: 'question' | 'countdown' | 'answer'
@@ -835,7 +942,7 @@
   }
 
   function drawFrame(ctx, tpl, state) {
-    if (tpl.look) { drawLookFrame(ctx, tpl, state); return; }
+    if (tpl.look) { drawLookFrame(ctx, tpl, state); drawChannelLogo(ctx, W / 2, 22); return; }
     drawBackground(ctx, tpl);
     drawTopBar(ctx, tpl, state);
     drawProgress(ctx, tpl, state);
@@ -844,6 +951,7 @@
     drawTimer(ctx, tpl, state);
     drawAnswerLabel(ctx, tpl, state);
     drawFooter(ctx, tpl, state);
+    drawChannelLogo(ctx, W / 2, 22);
   }
 
   /* ---------- fixed looks (app TemplateLayout, fixed colours) ---------- */
@@ -1506,7 +1614,7 @@
       // otherwise from a speech estimate (silent render).
       var N = window.OneStudioNarration;
       var timeline = [];
-      var t = 0;
+      var t = INTRO_SECS; // channel intro plays first, every video
       questions.forEach(function (q, qi) {
         var a = (opts.audio && opts.audio[qi]) || {};
         var narrationText = N.buildNarration(q, Object.assign({ index: qi }, opts.narrationSettings));
@@ -1559,17 +1667,7 @@
         // Warm-up: draw the first frame and give the capture track a
         // beat to go live before the recorder starts. A recorder
         // started before the track produces frames can record nothing.
-        var f0 = frameAt(0);
-        drawFrame(ctx, tpl, {
-          question: f0.entry.question,
-          index: f0.entry.index,
-          total: questions.length,
-          topic: opts.topic || '',
-          title: opts.title || '',
-          phase: f0.phase,
-          countdownLeft: f0.countdownLeft,
-          countdownTotal: f0.countdownTotal
-        });
+        drawIntroFrame(ctx, 0); // first frame = channel intro
         requestAnimationFrame(function () {
           setTimeout(function () {
             if (settled) return;
@@ -1777,7 +1875,8 @@
       function tick() {
         var elapsed = elapsedNow();
         var f = frameAt(elapsed);
-        drawFrame(ctx, tpl, {
+        if (elapsed < INTRO_SECS) drawIntroFrame(ctx, elapsed);
+        else drawFrame(ctx, tpl, {
           question: f.entry.question,
           index: f.entry.index,
           total: questions.length,
@@ -1975,6 +2074,7 @@
       });
     }
 
+    drawChannelLogo(ctx, W / 2, H - 262);
     // Footer: channel name on every screen.
     var channel = (state.channel || '').trim() || 'One Studio';
     ctx.fillStyle = FIN.gold;
@@ -2063,7 +2163,7 @@
       }
 
       var timeline = [];
-      var t = 0;
+      var t = INTRO_SECS; // channel intro plays first, every video
       items.forEach(function (item, ii) {
         var a = (opts.audio && opts.audio[ii]) || {};
         var qText = F.questionSpeech(item, lang, ii);
@@ -2105,10 +2205,7 @@
 
       function beginRecording() {
         if (settled) return;
-        drawFinanceFrame(ctx, {
-          item: timeline[0].item, index: 0, total: items.length,
-          lang: lang, phase: 'question', channel: channel
-        });
+        drawIntroFrame(ctx, 0);
         requestAnimationFrame(function () {
           setTimeout(function () {
             if (settled) return;
@@ -2268,7 +2365,8 @@
       function tick() {
         var elapsed = elapsedNow();
         var f = frameAt(elapsed);
-        drawFinanceFrame(ctx, {
+        if (elapsed < INTRO_SECS) drawIntroFrame(ctx, elapsed);
+        else drawFinanceFrame(ctx, {
           item: f.entry.item, index: f.entry.index, total: items.length,
           lang: lang, phase: f.phase, channel: channel
         });
@@ -2325,6 +2423,9 @@
     drawFrame: drawFrame,
     renderFinanceVideo: renderFinanceVideo,
     drawFinanceFrame: drawFinanceFrame,
-    previewFinanceFrameDataURL: previewFinanceFrameDataURL
+    previewFinanceFrameDataURL: previewFinanceFrameDataURL,
+    drawIntroFrame: drawIntroFrame,
+    drawChannelLogo: drawChannelLogo,
+    INTRO_SECS: INTRO_SECS
   };
 })();
