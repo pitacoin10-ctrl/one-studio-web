@@ -1650,22 +1650,643 @@
       mediaRecorder: typeof MediaRecorder !== 'undefined',
       mimeType: pickMimeType(),
       webcodecs: typeof window !== 'undefined' && typeof window.VideoEncoder !== 'undefined',
-      mp4: false, // no in-browser MP4 muxer in v1 — WebM via MediaRecorder
+      mp4: offlineSupported(), // WebCodecs offline MP4 (H.264+AAC/Opus); else WebM realtime
       canvasCapture: typeof HTMLCanvasElement !== 'undefined' &&
         typeof document.createElement('canvas').captureStream === 'function'
     };
+  }
+
+  /* ---------- app-style timeline (shared: offline + realtime) ----------
+     Owner order 2026-12-23: awaz aur scenes app (Quiz Studio) ki
+     tarah same. The app builds ONE timeline from the real measured
+     voice durations, then renders frame-by-frame offline — no
+     realtime clock, so voice and picture cannot drift apart.
+     Per question: question clip, 0.5s gap, options clip, 0.5s gap,
+     countdown (default 10s, tick each second + drumroll), answer
+     clip (ding on reveal), 0.8s tail. Intro voice holds the intro;
+     outro voice holds the end card. */
+
+  var GAP_SECS = 0.5;
+  var TAIL_SECS = 0.8;
+
+  function buildTimeline(opts) {
+    var N = window.OneStudioNarration;
+    var questions = opts.questions || [];
+    var thinkTime = Math.max(2, Math.min(15, opts.thinkTime || 10));
+    var introSecs = INTRO_SECS;
+    if (opts.introAudio) introSecs = Math.max(INTRO_SECS, 0.8 + opts.introAudio.duration + 0.3);
+    var timeline = [];
+    var t = introSecs;
+    questions.forEach(function (q, qi) {
+      var a = (opts.audio && opts.audio[qi]) || {};
+      var settings = Object.assign({ index: qi }, opts.narrationSettings);
+      var qBuf = a.question || a.narration || null;
+      var oBuf = a.options || null;
+      var aBuf = a.answer || null;
+      var qSecs = qBuf ? qBuf.duration
+        : estimateSpeechSeconds(N.buildQuestionLine(q, settings));
+      var oSecs = oBuf ? oBuf.duration : 0;
+      // No separate options clip and no question clip either: the
+      // silent estimate already covers question+options in qSecs
+      // only when there is no voice at all.
+      if (!qBuf && !oBuf) qSecs = estimateSpeechSeconds(N.buildNarration(q, settings));
+      var aSecs = aBuf ? aBuf.duration
+        : Math.max(2.5, estimateSpeechSeconds(N.buildAnswerLine(q, settings)) * 0.8);
+      var entry = { question: q, index: qi, start: t };
+      entry.questionSeg = { start: t, dur: qSecs, buffer: qBuf };
+      t += qSecs;
+      if (oSecs > 0) {
+        t += GAP_SECS;
+        entry.optionsSeg = { start: t, dur: oSecs, buffer: oBuf };
+        t += oSecs;
+      } else {
+        entry.optionsSeg = null;
+      }
+      t += GAP_SECS;
+      entry.countdown = { start: t, dur: thinkTime };
+      t += thinkTime;
+      entry.answer = { start: t, dur: aSecs, buffer: aBuf };
+      t += aSecs + TAIL_SECS;
+      entry.end = t;
+      timeline.push(entry);
+    });
+    var outro = null;
+    if (opts.outroAudio || opts.outroSecs) {
+      var oDur = opts.outroAudio ? 0.3 + opts.outroAudio.duration + 0.5 : opts.outroSecs;
+      outro = { start: t, dur: oDur, buffer: opts.outroAudio || null, voiceAt: t + 0.3 };
+      t += oDur;
+    }
+    return {
+      timeline: timeline, totalSecs: t, introSecs: introSecs,
+      outro: outro, thinkTime: thinkTime
+    };
+  }
+
+  // Which scene is on screen at `elapsed` seconds of the timeline.
+  function sceneAt(built, elapsed) {
+    if (elapsed < built.introSecs) return { kind: 'intro', entry: built.timeline[0] || null };
+    for (var i = 0; i < built.timeline.length; i++) {
+      var e = built.timeline[i];
+      if (elapsed < e.countdown.start) return { kind: 'question', entry: e };
+      if (elapsed < e.answer.start) {
+        return { kind: 'countdown', entry: e, countdownLeft: e.answer.start - elapsed };
+      }
+      if (elapsed < e.end) return { kind: 'answer', entry: e };
+    }
+    if (built.outro && elapsed < built.outro.start + built.outro.dur) {
+      return { kind: 'outro', entry: built.timeline[built.timeline.length - 1] || null };
+    }
+    var last = built.timeline[built.timeline.length - 1];
+    return { kind: 'answer', entry: last };
+  }
+
+  function drawScene(ctx, tpl, opts, built, elapsed) {
+    var s = sceneAt(built, elapsed);
+    if (s.kind === 'intro') {
+      drawIntroFrame(ctx, Math.min(elapsed, INTRO_SECS - 0.05), opts.introTagline);
+      return s;
+    }
+    if (s.kind === 'outro') {
+      drawIntroFrame(ctx, INTRO_SECS - 0.05, opts.introTagline);
+      return s;
+    }
+    drawFrame(ctx, tpl, {
+      question: s.entry.question,
+      index: s.entry.index,
+      total: (opts.questions || []).length,
+      topic: opts.topic || '',
+      title: opts.title || '',
+      phase: s.kind === 'countdown' ? 'countdown' : s.kind,
+      countdownLeft: s.kind === 'countdown' ? s.countdownLeft : (s.kind === 'answer' ? 0 : built.thinkTime),
+      countdownTotal: built.thinkTime
+    });
+    return s;
+  }
+
+  /* ---------- offline audio mix ----------
+     Voice clips placed sample-exactly on the timeline, plus the
+     app's synthesized tick / drumroll / ding and a soft music bed
+     ducked under the voice. One mixed buffer = sync by construction. */
+
+  function mixAudioOffline(opts, built, sampleRate) {
+    var totalSamples = Math.ceil(built.totalSecs * sampleRate);
+    var left = new Float32Array(totalSamples);
+    var right = new Float32Array(totalSamples);
+    var voiceSpans = [];
+
+    function place(buffer, atSecs, gain) {
+      if (!buffer) return;
+      voiceSpans.push([atSecs, atSecs + buffer.duration]);
+      var srcRate = buffer.sampleRate;
+      var ch0 = buffer.getChannelData(0);
+      var ch1 = buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : ch0;
+      var start = Math.round(atSecs * sampleRate);
+      var count = Math.floor(buffer.duration * sampleRate);
+      for (var i = 0; i < count; i++) {
+        var pos = i * srcRate / sampleRate;
+        var i0 = Math.floor(pos);
+        var frac = pos - i0;
+        var i1 = Math.min(ch0.length - 1, i0 + 1);
+        var l = (ch0[i0] * (1 - frac) + ch0[i1] * frac) * gain;
+        var r = (ch1[i0] * (1 - frac) + ch1[i1] * frac) * gain;
+        var o = start + i;
+        if (o >= 0 && o < totalSamples) { left[o] += l; right[o] += r; }
+      }
+    }
+
+    if (opts.introAudio) place(opts.introAudio, 0.8, 0.95);
+    built.timeline.forEach(function (e) {
+      place(e.questionSeg.buffer, e.questionSeg.start, 0.95);
+      if (e.optionsSeg) place(e.optionsSeg.buffer, e.optionsSeg.start, 0.95);
+      place(e.answer.buffer, e.answer.start, 0.95);
+    });
+    if (built.outro && built.outro.buffer) place(built.outro.buffer, built.outro.voiceAt, 0.95);
+
+    function voiceAt(secs) {
+      for (var i = 0; i < voiceSpans.length; i++) {
+        if (secs >= voiceSpans[i][0] - 0.15 && secs <= voiceSpans[i][1] + 0.15) return true;
+      }
+      return false;
+    }
+
+    // Music bed: soft alternating pad chords, ducked under voice.
+    var chords = [[220, 261.63, 329.63], [174.61, 220, 261.63],
+                  [196, 246.94, 293.66], [164.81, 196, 246.94]];
+    var bedGain = 0;
+    for (var n = 0; n < totalSamples; n++) {
+      var secs = n / sampleRate;
+      var target = voiceAt(secs) ? 0.016 : 0.042;
+      bedGain += (target - bedGain) * 0.0004;
+      var chord = chords[Math.floor(secs / 4) % chords.length];
+      var v = 0;
+      for (var c = 0; c < chord.length; c++) {
+        v += Math.sin(2 * Math.PI * chord[c] * secs + c * 1.3);
+      }
+      v = v / chord.length * bedGain;
+      left[n] += v; right[n] += v;
+    }
+
+    // Tick each countdown second, drumroll in the last 0.5s, ding
+    // on the answer reveal — same cues as the app.
+    function tone(atSecs, freq, durSecs, gain) {
+      var start = Math.round(atSecs * sampleRate);
+      var count = Math.floor(durSecs * sampleRate);
+      for (var i = 0; i < count; i++) {
+        var o = start + i;
+        if (o < 0 || o >= totalSamples) continue;
+        var env = Math.exp(-i / (sampleRate * durSecs * 0.35));
+        var v = Math.sin(2 * Math.PI * freq * i / sampleRate) * gain * env;
+        left[o] += v; right[o] += v;
+      }
+    }
+    var seed = 22222;
+    function noise() { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x40000000 - 1; }
+    built.timeline.forEach(function (e) {
+      for (var k = 0; k < built.thinkTime; k++) {
+        tone(e.countdown.start + k, 1000, 0.07, 0.10);
+      }
+      var rollStart = e.answer.start - 0.5;
+      var start = Math.round(rollStart * sampleRate);
+      var count = Math.floor(0.5 * sampleRate);
+      var lp = 0;
+      for (var i = 0; i < count; i++) {
+        var o = start + i;
+        if (o < 0 || o >= totalSamples) continue;
+        lp += 0.25 * (noise() - lp);
+        var v = lp * 0.10 * (i / count);
+        left[o] += v; right[o] += v;
+      }
+      tone(e.answer.start, 1318.5, 0.6, 0.13);
+      tone(e.answer.start, 1760, 0.45, 0.07);
+    });
+
+    for (var m = 0; m < totalSamples; m++) {
+      left[m] = Math.max(-0.98, Math.min(0.98, left[m]));
+      right[m] = Math.max(-0.98, Math.min(0.98, right[m]));
+    }
+    return { left: left, right: right, sampleRate: sampleRate, totalSamples: totalSamples };
+  }
+
+  /* ---------- minimal MP4 muxer (H.264 + AAC/Opus) ----------
+     Samples are interleaved by timestamp in mdat; moov comes first
+     (faststart). Frame durations come straight from the timeline,
+     so a static scene is one frame held for its exact duration. */
+
+  function mp4Box(type, parts) {
+    var size = 8;
+    parts.forEach(function (p) { size += p.length; });
+    var out = new Uint8Array(size);
+    var dv = new DataView(out.buffer);
+    dv.setUint32(0, size);
+    for (var i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
+    var off = 8;
+    parts.forEach(function (p) { out.set(p, off); off += p.length; });
+    return out;
+  }
+  function mp4FullBox(type, version, flags, parts) {
+    var head = new Uint8Array(4);
+    head[0] = version;
+    head[1] = (flags >> 16) & 255; head[2] = (flags >> 8) & 255; head[3] = flags & 255;
+    return mp4Box(type, [head].concat(parts));
+  }
+  function u8arr(list) { return new Uint8Array(list); }
+  function u16arr(list) {
+    var out = new Uint8Array(list.length * 2);
+    var dv = new DataView(out.buffer);
+    list.forEach(function (v, i) { dv.setUint16(i * 2, v); });
+    return out;
+  }
+  function u32arr(list) {
+    var out = new Uint8Array(list.length * 4);
+    var dv = new DataView(out.buffer);
+    list.forEach(function (v, i) { dv.setUint32(i * 4, v >>> 0); });
+    return out;
+  }
+  function strBytes(s) {
+    var out = new Uint8Array(s.length);
+    for (var i = 0; i < s.length; i++) out[i] = s.charCodeAt(i) & 255;
+    return out;
+  }
+  var MP4_MATRIX = u32arr([0x00010000, 0, 0, 0, 0x00010000, 0, 0, 0, 0x40000000]);
+
+  function sttsBox(deltas) {
+    var runs = [];
+    deltas.forEach(function (d) {
+      if (runs.length && runs[runs.length - 1][1] === d) runs[runs.length - 1][0]++;
+      else runs.push([1, d]);
+    });
+    var flat = [];
+    runs.forEach(function (r) { flat.push(r[0], r[1]); });
+    return mp4FullBox('stts', 0, 0, [u32arr([runs.length].concat(flat))]);
+  }
+
+  function muxMp4(video, audio, totalSecs) {
+    // video: {samples:[{data,key,timestampUs,durationUs}], avcC, width, height}
+    // audio: {samples:[...], codec:'aac'|'opus', description, sampleRate, channels}
+    var all = [];
+    video.samples.forEach(function (s, i) { all.push({ track: 0, index: i, sample: s }); });
+    audio.samples.forEach(function (s, i) { all.push({ track: 1, index: i, sample: s }); });
+    all.sort(function (a, b) { return a.sample.timestampUs - b.sample.timestampUs; });
+
+    var ftyp = mp4Box('ftyp', [strBytes('isom'), u32arr([512]),
+      strBytes('isomiso2avc1mp41')]);
+
+    function buildMoov(offsets) {
+      var totalMs = Math.round(totalSecs * 1000);
+      function trak(trackId, isVideo) {
+        var samples = isVideo ? video.samples : audio.samples;
+        var timescale = isVideo ? 1000000 : audio.sampleRate;
+        var deltas = samples.map(function (s, i) {
+          var next = samples[i + 1];
+          var durUs = next ? (next.timestampUs - s.timestampUs) : (s.durationUs || 0);
+          return Math.max(1, Math.round(durUs * timescale / 1000000));
+        });
+        var duration = deltas.reduce(function (a, b) { return a + b; }, 0);
+        var stsd;
+        if (isVideo) {
+          var avc1 = mp4Box('avc1', [
+            u8arr([0, 0, 0, 0, 0, 0]), u16arr([1]),
+            u16arr([0, 0]), u32arr([0, 0, 0]),
+            u16arr([video.width, video.height]),
+            u32arr([72 << 16, 72 << 16, 0]), u16arr([1]),
+            u8arr(new Array(32).fill(0)), u16arr([0x18, 0xffff]),
+            mp4Box('avcC', [video.avcC])
+          ]);
+          stsd = mp4FullBox('stsd', 0, 0, [u32arr([1]), avc1]);
+        } else if (audio.codec === 'aac') {
+          var esds = mp4FullBox('esds', 0, 0, [u8arr([
+            0x03, 0x19, 0x00, 0x02, 0x00, 0x04, 0x11, 0x40, 0x15,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x05, 0x02
+          ].concat(Array.from(audio.description)).concat([0x06, 0x01, 0x02]))]);
+          var mp4a = mp4Box('mp4a', [
+            u8arr([0, 0, 0, 0, 0, 0]), u16arr([1]),
+            u32arr([0, 0]), u16arr([audio.channels, 16]),
+            u16arr([0, 0]), u32arr([audio.sampleRate << 16]), esds
+          ]);
+          stsd = mp4FullBox('stsd', 0, 0, [u32arr([1]), mp4a]);
+        } else {
+          var dOps = mp4Box('dOps', [u8arr([0, audio.channels]),
+            u16arr([0]), u32arr([audio.sampleRate]), u16arr([0]), u8arr([0])]);
+          var opus = mp4Box('Opus', [
+            u8arr([0, 0, 0, 0, 0, 0]), u16arr([1]),
+            u32arr([0, 0]), u16arr([audio.channels, 16]),
+            u16arr([0, 0]), u32arr([audio.sampleRate << 16]), dOps
+          ]);
+          stsd = mp4FullBox('stsd', 0, 0, [u32arr([1]), opus]);
+        }
+        var stblParts = [stsd, sttsBox(deltas)];
+        if (isVideo) {
+          var keys = [];
+          samples.forEach(function (s, i) { if (s.key) keys.push(i + 1); });
+          stblParts.push(mp4FullBox('stss', 0, 0, [u32arr([keys.length].concat(keys))]));
+        }
+        stblParts.push(mp4FullBox('stsc', 0, 0, [u32arr([1, 1, 1, 1])]));
+        stblParts.push(mp4FullBox('stsz', 0, 0, [
+          u32arr([0, samples.length].concat(samples.map(function (s) { return s.data.length; })))
+        ]));
+        stblParts.push(mp4FullBox('stco', 0, 0, [
+          u32arr([samples.length].concat(offsets[isVideo ? 0 : 1]))
+        ]));
+        var minf = mp4Box('minf', [
+          isVideo
+            ? mp4FullBox('vmhd', 0, 1, [u16arr([0, 0, 0, 0])])
+            : mp4FullBox('smhd', 0, 0, [u16arr([0, 0])]),
+          mp4Box('dinf', [mp4FullBox('dref', 0, 0, [u32arr([1]),
+            mp4FullBox('url ', 0, 1, [])])]),
+          mp4Box('stbl', stblParts)
+        ]);
+        var mdia = mp4Box('mdia', [
+          mp4FullBox('mdhd', 0, 0, [u32arr([0, 0, timescale, duration]),
+            u16arr([0x55c4, 0])]),
+          mp4FullBox('hdlr', 0, 0, [u32arr([0]),
+            strBytes(isVideo ? 'vide' : 'soun'), u32arr([0, 0, 0]),
+            strBytes(isVideo ? 'VideoHandler\0' : 'SoundHandler\0')]),
+          minf
+        ]);
+        var tkhd = mp4FullBox('tkhd', 0, 3, [
+          u32arr([0, 0, trackId, 0, totalMs]),
+          u32arr([0, 0]), u16arr([0, 0, isVideo ? 0 : 0x100, 0]),
+          MP4_MATRIX,
+          u32arr([isVideo ? video.width << 16 : 0, isVideo ? video.height << 16 : 0])
+        ]);
+        return mp4Box('trak', [tkhd, mdia]);
+      }
+      return mp4Box('moov', [
+        mp4FullBox('mvhd', 0, 0, [
+          u32arr([0, 0, 1000, totalMs, 0x00010000]),
+          u16arr([0x100, 0]), u32arr([0, 0]), MP4_MATRIX,
+          u32arr([0, 0, 0, 0, 0, 0, 3])
+        ]),
+        trak(1, true),
+        trak(2, false)
+      ]);
+    }
+
+    // Two passes: moov size is offset-independent (u32 offsets), so
+    // measure it once, then rebuild with the real sample offsets.
+    var zeroOffsets = [video.samples.map(function () { return 0; }),
+                       audio.samples.map(function () { return 0; })];
+    var moovSize = buildMoov(zeroOffsets).length;
+    var mdatHeader = 8;
+    var pos = ftyp.length + moovSize + mdatHeader;
+    var offsets = [[], []];
+    all.forEach(function (item) {
+      offsets[item.track][item.index] = pos;
+      pos += item.sample.data.length;
+    });
+    var moov = buildMoov(offsets);
+    var mdatSize = mdatHeader + all.reduce(function (a, x) { return a + x.sample.data.length; }, 0);
+    var out = new Uint8Array(ftyp.length + moov.length + mdatSize);
+    out.set(ftyp, 0);
+    out.set(moov, ftyp.length);
+    var dv = new DataView(out.buffer);
+    dv.setUint32(ftyp.length + moov.length, mdatSize);
+    var mdatType = 'mdat';
+    for (var i = 0; i < 4; i++) out[ftyp.length + moov.length + 4 + i] = mdatType.charCodeAt(i);
+    all.forEach(function (item) {
+      out.set(item.sample.data, offsets[item.track][item.index]);
+    });
+    return out;
+  }
+
+  /* ---------- offline render (WebCodecs) ----------
+     Frames are drawn and encoded only when the scene changes, each
+     with its exact timeline timestamp + duration. The machine can
+     take as long as it needs — the file's timing never stretches.
+     Resolves null when WebCodecs H.264 is unavailable (caller then
+     falls back to the realtime recorder). */
+
+  function offlineSupported() {
+    return typeof window !== 'undefined' &&
+      typeof window.VideoEncoder !== 'undefined' &&
+      typeof window.AudioEncoder !== 'undefined' &&
+      typeof window.VideoFrame !== 'undefined' &&
+      typeof window.AudioData !== 'undefined';
+  }
+
+  function renderVideoOffline(opts) {
+    if (!offlineSupported()) return Promise.resolve(null);
+    var questions = opts.questions || [];
+    if (!questions.length) return Promise.reject(new Error('No questions to render.'));
+    var tpl = template(opts.templateName || 'Default');
+    var startedAt = performance.now();
+    var built = buildTimeline(opts);
+    var sampleRate = 48000;
+
+    var avcCodecs = ['avc1.640033', 'avc1.640032', 'avc1.640028', 'avc1.4D4032'];
+    function pickVideoCodec(i) {
+      if (i >= avcCodecs.length) return Promise.resolve(null);
+      var config = {
+        codec: avcCodecs[i], width: W, height: H,
+        bitrate: 5000000, framerate: 30, avc: { format: 'avc' }
+      };
+      return window.VideoEncoder.isConfigSupported(config).then(function (r) {
+        return r.supported ? config : pickVideoCodec(i + 1);
+      }).catch(function () { return pickVideoCodec(i + 1); });
+    }
+    function pickAudioConfig() {
+      var aac = { codec: 'mp4a.40.2', sampleRate: sampleRate, numberOfChannels: 2, bitrate: 128000 };
+      var opus = { codec: 'opus', sampleRate: sampleRate, numberOfChannels: 2, bitrate: 128000 };
+      return window.AudioEncoder.isConfigSupported(aac).then(function (r) {
+        if (r.supported) return { config: aac, codec: 'aac' };
+        return window.AudioEncoder.isConfigSupported(opus).then(function (r2) {
+          return r2.supported ? { config: opus, codec: 'opus' } : null;
+        });
+      }).catch(function () { return null; });
+    }
+
+    return Promise.all([pickVideoCodec(0), pickAudioConfig()]).then(function (picked) {
+      var videoConfig = picked[0];
+      var audioPick = picked[1];
+      if (!videoConfig || !audioPick) return null;
+
+      // Visual schedule: [startSecs, endSecs] slices where the scene
+      // is static. Intro animates at 15fps; countdown ring updates
+      // 4x/sec; everything else is one held frame.
+      var slices = [];
+      var introStep = 1 / 15;
+      for (var it = 0; it < built.introSecs; it += introStep) {
+        slices.push([it, Math.min(built.introSecs, it + introStep)]);
+      }
+      built.timeline.forEach(function (e, ei) {
+        slices.push([e.start, e.countdown.start]);
+        var step = 0.25;
+        for (var ct = e.countdown.start; ct < e.answer.start; ct += step) {
+          slices.push([ct, Math.min(e.answer.start, ct + step)]);
+        }
+        var nextStart = ei + 1 < built.timeline.length
+          ? built.timeline[ei + 1].start
+          : (built.outro ? built.outro.start : built.totalSecs);
+        slices.push([e.answer.start, nextStart]);
+      });
+      if (built.outro) slices.push([built.outro.start, built.totalSecs]);
+      slices = slices.filter(function (s) { return s[1] - s[0] > 0.001; });
+
+      var canvas = document.createElement('canvas');
+      canvas.width = W; canvas.height = H;
+      var ctx = canvas.getContext('2d');
+
+      var videoSamples = [];
+      var audioSamples = [];
+      var avcC = null;
+      var audioDescription = null;
+      var encodeError = null;
+
+      var videoEncoder = new window.VideoEncoder({
+        output: function (chunk, metadata) {
+          if (metadata && metadata.decoderConfig && metadata.decoderConfig.description) {
+            avcC = new Uint8Array(metadata.decoderConfig.description);
+          }
+          var data = new Uint8Array(chunk.byteLength);
+          chunk.copyTo(data);
+          videoSamples.push({
+            data: data, key: chunk.type === 'key',
+            timestampUs: chunk.timestamp, durationUs: chunk.duration || 0
+          });
+        },
+        error: function (e) { encodeError = e; }
+      });
+      videoEncoder.configure(videoConfig);
+
+      var audioEncoder = new window.AudioEncoder({
+        output: function (chunk, metadata) {
+          if (metadata && metadata.decoderConfig && metadata.decoderConfig.description) {
+            audioDescription = new Uint8Array(metadata.decoderConfig.description);
+          }
+          var data = new Uint8Array(chunk.byteLength);
+          chunk.copyTo(data);
+          audioSamples.push({
+            data: data, key: true,
+            timestampUs: chunk.timestamp, durationUs: chunk.duration || 0
+          });
+        },
+        error: function (e) { encodeError = e; }
+      });
+      audioEncoder.configure(audioPick.config);
+
+      function waitQueue(encoder) {
+        return new Promise(function (done) {
+          (function check() {
+            if (encodeError || encoder.encodeQueueSize <= 6) return done();
+            setTimeout(check, 5);
+          })();
+        });
+      }
+
+      var chain = Promise.resolve();
+      slices.forEach(function (slice, si) {
+        chain = chain.then(function () {
+          if (encodeError) throw encodeError;
+          var scene = drawScene(ctx, tpl, opts, built, slice[0] + 0.001);
+          var frame = new window.VideoFrame(canvas, {
+            timestamp: Math.round(slice[0] * 1000000),
+            duration: Math.round((slice[1] - slice[0]) * 1000000)
+          });
+          var keyFrame = si === 0 || scene.kind === 'answer' ||
+            scene.kind === 'question' || scene.kind === 'outro';
+          videoEncoder.encode(frame, { keyFrame: keyFrame });
+          frame.close();
+          if (opts.onProgress) {
+            opts.onProgress((si + 1) / slices.length * 0.8,
+              'Offline render — frame ' + (si + 1) + ' of ' + slices.length +
+              ' (' + Math.round(slice[0]) + 's / ' + Math.round(built.totalSecs) + 's)');
+          }
+          return waitQueue(videoEncoder);
+        });
+      });
+
+      return chain.then(function () {
+        if (opts.onProgress) opts.onProgress(0.85, 'Offline render — mixing voice…');
+        var mixed = mixAudioOffline(opts, built, sampleRate);
+        var chunkFrames = 1024;
+        var audioChain = Promise.resolve();
+        for (var off = 0; off < mixed.totalSamples; off += chunkFrames) {
+          (function (offset) {
+            audioChain = audioChain.then(function () {
+              if (encodeError) throw encodeError;
+              var count = Math.min(chunkFrames, mixed.totalSamples - offset);
+              var data = new Float32Array(count * 2);
+              data.set(mixed.left.subarray(offset, offset + count), 0);
+              data.set(mixed.right.subarray(offset, offset + count), count);
+              var audioData = new window.AudioData({
+                format: 'f32-planar', sampleRate: sampleRate,
+                numberOfFrames: count, numberOfChannels: 2,
+                timestamp: Math.round(offset / sampleRate * 1000000),
+                data: data
+              });
+              audioEncoder.encode(audioData);
+              audioData.close();
+              return waitQueue(audioEncoder);
+            });
+          })(off);
+        }
+        return audioChain;
+      }).then(function () {
+        return Promise.all([videoEncoder.flush(), audioEncoder.flush()]);
+      }).then(function () {
+        videoEncoder.close();
+        audioEncoder.close();
+        if (encodeError) throw encodeError;
+        if (!videoSamples.length || !audioSamples.length || !avcC) {
+          throw new Error('Offline encoder produced no ' +
+            (!videoSamples.length ? 'video' : !audioSamples.length ? 'audio' : 'codec config') + '.');
+        }
+        videoSamples.sort(function (a, b) { return a.timestampUs - b.timestampUs; });
+        audioSamples.sort(function (a, b) { return a.timestampUs - b.timestampUs; });
+        if (opts.onProgress) opts.onProgress(0.95, 'Offline render — assembling MP4…');
+        var bytes = muxMp4(
+          { samples: videoSamples, avcC: avcC, width: W, height: H },
+          { samples: audioSamples, codec: audioPick.codec,
+            description: audioDescription || new Uint8Array([0x11, 0x90]),
+            sampleRate: sampleRate, channels: 2 },
+          built.totalSecs);
+        var blob = new Blob([bytes], { type: 'video/mp4' });
+        if (opts.onProgress) opts.onProgress(1, 'Done — offline render, voice and picture locked.');
+        return {
+          blob: blob,
+          mimeType: 'video/mp4',
+          renderMs: performance.now() - startedAt,
+          durationMs: built.totalSecs * 1000,
+          format: 'mp4',
+          chunks: videoSamples.length,
+          bytesPerSecond: Math.round(blob.size / Math.max(1, built.totalSecs)),
+          recorderMimeType: videoConfig.codec + ' + ' + audioPick.codec + ' (WebCodecs offline)',
+          audioTrack: 'voice+sfx+bed (offline mix)',
+          clock: 'offline timeline',
+          finalizedBy: 'offline',
+          timeline: built
+        };
+      });
+    });
   }
 
   /* ---------- render ---------- */
 
   // opts: {
   //   questions, topic, templateName, format ('fast'|'classic'),
-  //   thinkTime (seconds), narrationSettings,
-  //   audio: [ { narration: AudioBuffer|null, answer: AudioBuffer|null } ],
+  //   thinkTime (seconds, default 10 — app default), narrationSettings,
+  //   audio: [ { question, options, answer } AudioBuffer|null ],
+  //   introAudio, outroAudio, introTagline,
   //   onProgress(fraction, statusText)
   // }
-  // Resolves { blob, mimeType, renderMs, durationMs, format: 'webm' }.
+  // Offline WebCodecs MP4 first (app-style, sync by construction);
+  // realtime MediaRecorder WebM only as fallback for browsers
+  // without WebCodecs H.264.
   function renderVideo(opts) {
+    return renderVideoOffline(opts).then(function (result) {
+      if (result) return result;
+      if (opts.onProgress) opts.onProgress(0,
+        'Offline encoder not available in this browser — realtime fallback (sync not guaranteed).');
+      return renderVideoRealtime(opts);
+    }).catch(function (err) {
+      if (opts.onProgress) opts.onProgress(0,
+        'Offline render failed (' + err.message + ') — realtime fallback.');
+      return renderVideoRealtime(opts);
+    });
+  }
+
+  function renderVideoRealtime(opts) {
     return new Promise(function (resolve, reject) {
       var info = getRenderInfo();
       if (!info.mediaRecorder) return reject(new Error('MediaRecorder is not available in this browser.'));
@@ -1673,7 +2294,7 @@
       var questions = opts.questions || [];
       if (!questions.length) return reject(new Error('No questions to render.'));
       var tpl = template(opts.templateName || 'Default');
-      var thinkTime = Math.max(2, Math.min(15, opts.thinkTime || 5));
+      var thinkTime = Math.max(2, Math.min(15, opts.thinkTime || 10));
       var startedAt = performance.now();
 
       var canvas = document.createElement('canvas');
@@ -1759,33 +2380,14 @@
         return Math.max(0, (performance.now() - wallStart) / 1000);
       }
 
-      // Build the timeline: per question, narration phase, countdown,
-      // answer phase. Durations come from the real audio when present,
-      // otherwise from a speech estimate (silent render).
-      var N = window.OneStudioNarration;
-      var timeline = [];
-      // Intro holds while the welcome voice plays (same clock as the
-      // questions, so voice and picture cannot drift apart).
-      var introSecs = INTRO_SECS;
-      if (opts.introAudio) introSecs = Math.max(INTRO_SECS, 0.8 + opts.introAudio.duration + 0.3);
-      var t = introSecs; // channel intro plays first, every video
-      questions.forEach(function (q, qi) {
-        var a = (opts.audio && opts.audio[qi]) || {};
-        var narrationText = N.buildNarration(q, Object.assign({ index: qi }, opts.narrationSettings));
-        var answerText = N.buildAnswerLine(q, opts.narrationSettings);
-        var narrationSecs = a.narration ? a.narration.duration : estimateSpeechSeconds(narrationText);
-        var answerSecs = a.answer ? a.answer.duration : Math.max(2.5, estimateSpeechSeconds(answerText) * 0.8);
-        var entry = {
-          question: q, index: qi,
-          narration: { start: t, dur: narrationSecs, buffer: a.narration || null },
-          countdown: { start: t + narrationSecs, dur: thinkTime },
-          answer: { start: t + narrationSecs + thinkTime, dur: answerSecs, buffer: a.answer || null }
-        };
-        timeline.push(entry);
-        t = entry.answer.start + answerSecs + 0.4; // small gap between questions
+      // Same app-style timeline as the offline render.
+      var built = buildTimeline(opts);
+      var timeline = built.timeline;
+      var introSecs = built.introSecs;
+      var totalSecs = built.totalSecs;
+      var hasVoice = !!opts.introAudio || !!opts.outroAudio || timeline.some(function (e) {
+        return e.questionSeg.buffer || (e.optionsSeg && e.optionsSeg.buffer) || e.answer.buffer;
       });
-      var totalSecs = t;
-      var hasVoice = !!opts.introAudio || timeline.some(function (e) { return e.narration.buffer || e.answer.buffer; });
 
       function playBuffer(buffer, when) {
         if (!buffer) return;
@@ -1851,9 +2453,13 @@
                 videoStream.getVideoTracks().concat(audioDest.stream.getAudioTracks()));
               if (opts.introAudio) playBuffer(opts.introAudio, startCtxTime + 0.8);
               timeline.forEach(function (entry) {
-                playBuffer(entry.narration.buffer, startCtxTime + entry.narration.start);
+                playBuffer(entry.questionSeg.buffer, startCtxTime + entry.questionSeg.start);
+                if (entry.optionsSeg) playBuffer(entry.optionsSeg.buffer, startCtxTime + entry.optionsSeg.start);
                 playBuffer(entry.answer.buffer, startCtxTime + entry.answer.start);
               });
+              if (built.outro && built.outro.buffer) {
+                playBuffer(built.outro.buffer, startCtxTime + built.outro.voiceAt);
+              }
             } else {
               clockMode = 'wall';
               audioMode = hasVoice
@@ -2015,35 +2621,21 @@
       }
 
       function frameAt(elapsed) {
-        for (var i = 0; i < timeline.length; i++) {
-          var e = timeline[i];
-          if (elapsed < e.narration.start) return { entry: e, phase: 'question', countdownLeft: thinkTime, countdownTotal: thinkTime };
-          if (elapsed < e.countdown.start) return { entry: e, phase: 'question', countdownLeft: thinkTime, countdownTotal: thinkTime };
-          if (elapsed < e.answer.start) {
-            var left = e.answer.start - elapsed;
-            return { entry: e, phase: 'countdown', countdownLeft: left, countdownTotal: thinkTime };
-          }
-          if (elapsed < e.answer.start + e.answer.dur) return { entry: e, phase: 'answer', countdownLeft: 0, countdownTotal: thinkTime };
-        }
-        var last = timeline[timeline.length - 1];
-        return { entry: last, phase: 'answer', countdownLeft: 0, countdownTotal: thinkTime };
+        var scene = sceneAt(built, elapsed);
+        return {
+          entry: scene.entry,
+          phase: scene.kind === 'countdown' ? 'countdown'
+            : scene.kind === 'answer' || scene.kind === 'outro' ? 'answer' : 'question',
+          countdownLeft: scene.countdownLeft || thinkTime,
+          countdownTotal: thinkTime
+        };
       }
 
       var stopped = false;
       function tick() {
         var elapsed = elapsedNow();
         var f = frameAt(elapsed);
-        if (elapsed < introSecs) drawIntroFrame(ctx, Math.min(elapsed, INTRO_SECS - 0.05), opts.introTagline);
-        else drawFrame(ctx, tpl, {
-          question: f.entry.question,
-          index: f.entry.index,
-          total: questions.length,
-          topic: opts.topic || '',
-          title: opts.title || '',
-          phase: f.phase,
-          countdownLeft: f.countdownLeft,
-          countdownTotal: f.countdownTotal
-        });
+        drawScene(ctx, tpl, opts, built, elapsed);
         if (opts.onProgress) {
           opts.onProgress(Math.min(1, elapsed / totalSecs),
             'Rendering question ' + (f.entry.index + 1) + ' of ' + questions.length +
@@ -2577,6 +3169,9 @@
     getRenderInfo: getRenderInfo,
     estimateSpeechSeconds: estimateSpeechSeconds,
     renderVideo: renderVideo,
+    renderVideoOffline: renderVideoOffline,
+    buildTimeline: buildTimeline,
+    offlineSupported: offlineSupported,
     previewFrameDataURL: previewFrameDataURL,
     drawFrame: drawFrame,
     renderFinanceVideo: renderFinanceVideo,

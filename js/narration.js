@@ -95,19 +95,38 @@
     return { question: spokenQ, options: spokenOptions };
   }
 
-  // Full spoken script for one question.
+  // App-style spoken script (Quiz Studio, owner order 2026-12-23:
+  // awaz app ki tarah same). Three separate clips per question so the
+  // timeline can put a gap between them, exactly like the app:
+  //   question: "Question 7. <question>"
+  //   options:  "A <x>. B <y>. C <z>. D <w>."
+  //   answer:   "The correct answer is B: <y>. <explanation>"
   // settings: { speakNumber, speakOptions, speakLetter, index (0-based) }
-  function buildNarration(question, settings) {
+  function buildQuestionLine(question, settings) {
     settings = settings || {};
     var parts = speakQuestionText(question);
     var lines = [];
-    if (settings.speakNumber) lines.push('Question ' + ((settings.index || 0) + 1) + '.');
+    if (settings.speakNumber !== false) lines.push('Question ' + ((settings.index || 0) + 1) + '.');
     lines.push(parts.question);
-    if (settings.speakOptions !== false) {
-      parts.options.forEach(function (opt, i) {
-        lines.push('Option ' + LETTERS[i] + ': ' + opt + '.');
-      });
-    }
+    return lines.join(' ');
+  }
+
+  function buildOptionsLine(question, settings) {
+    settings = settings || {};
+    if (settings.speakOptions === false) return '';
+    var parts = speakQuestionText(question);
+    return parts.options.map(function (opt, i) {
+      return LETTERS[i] + ' ' + opt + '.';
+    }).join(' ');
+  }
+
+  // Full spoken script for one question (question + options in one
+  // clip — kept for callers that still want a single clip).
+  function buildNarration(question, settings) {
+    settings = settings || {};
+    var lines = [buildQuestionLine(question, settings)];
+    var opts = buildOptionsLine(question, settings);
+    if (opts) lines.push(opts);
     return lines.join(' ');
   }
 
@@ -115,10 +134,15 @@
     settings = settings || {};
     var idx = LETTERS.indexOf(question.correct);
     var spoken = speakQuestionText(question).options[idx];
+    var line;
     if (settings.speakLetter !== false) {
-      return 'The correct answer is ' + question.correct + ', ' + spoken + '.';
+      line = 'The correct answer is ' + question.correct + ': ' + spoken + '.';
+    } else {
+      line = 'The correct answer is ' + spoken + '.';
     }
-    return 'The correct answer is ' + spoken + '.';
+    var why = speakable(String(question.explanation || '').trim());
+    if (why) line += ' ' + why;
+    return line;
   }
 
   // NarrationGuard: find raw tokens that would still be spoken raw.
@@ -141,6 +165,8 @@
     BOND_NAMES: BOND_NAMES,
     speakable: speakable,
     speakQuestionText: speakQuestionText,
+    buildQuestionLine: buildQuestionLine,
+    buildOptionsLine: buildOptionsLine,
     buildNarration: buildNarration,
     buildAnswerLine: buildAnswerLine,
     validateSpoken: validateSpoken

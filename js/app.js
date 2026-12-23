@@ -22,9 +22,9 @@
     top100Title: 'Top 100 MCQs',
     format: 'fast',
     speakLetter: true,
-    speakNumber: false,
+    speakNumber: true,
     speakOptions: true,
-    thinkTime: 5
+    thinkTime: 10
   };
 
   function loadUI() {
@@ -193,31 +193,81 @@
     return { speakNumber: ui.speakNumber, speakOptions: ui.speakOptions, speakLetter: ui.speakLetter };
   }
 
-  // Synthesize narration + answer audio for each question.
-  // Returns [{ narration: AudioBuffer|null, answer: AudioBuffer|null }].
+  // Synthesize app-style voice: intro, then per question THREE
+  // clips (question / options / answer+explanation), then outro.
+  // Returns { intro, outro, perQuestion: [{question, options, answer}] }.
   // Any failure falls back to silent for that clip and is reported.
-  function makeAudio(questions, audioCtx, onStep) {
-    var results = [];
+  function synthClip(text, audioCtx) {
+    if (!text) return Promise.resolve(null);
+    var problems = N.validateSpoken(text);
+    if (problems.length) console.warn('NarrationGuard:', problems.join('; '), '—', text);
+    return Gemini.synthesize(text)
+      .then(function (blob) { return Gemini.decodeWav(blob, audioCtx); })
+      .catch(function (err) {
+        console.warn('Voice clip failed:', err);
+        return null;
+      });
+  }
+
+  function introText(questions, topic) {
+    var label = topic && topic !== 'All topics' ? topic.toLowerCase() + ' ' : '';
+    return 'Welcome to Money Quiz! ' + questions.length + ' ' + label +
+      'practice questions. Choose your answer before the timer ends. Let\'s begin.';
+  }
+  function outroText() {
+    return 'That is the end of today\'s quiz. How many did you get right? ' +
+      'Tell us your score in the comments, and subscribe for the next Money Quiz!';
+  }
+  function introTagline(topic) {
+    if (topic && topic !== 'All topics') {
+      return topic.toUpperCase() + ' \u2022 PRACTICE QUESTIONS';
+    }
+    return 'CREDIT SCORE \u2022 DEBT \u2022 BUDGETING';
+  }
+
+  function makeAudio(questions, topic, audioCtx, onStep) {
+    var perQuestion = [];
+    var intro = null;
+    var outro = null;
     var chain = Promise.resolve();
+    if (Gemini.hasVoice()) {
+      chain = chain.then(function () {
+        if (onStep) onStep(0, questions.length, 'Making intro voice…');
+        return synthClip(introText(questions, topic), audioCtx)
+          .then(function (buf) { intro = buf; });
+      });
+    }
     questions.forEach(function (q, qi) {
       chain = chain.then(function () {
-        if (!Gemini.hasVoice()) { results.push({ narration: null, answer: null }); return; }
-        var nText = N.buildNarration(q, Object.assign({ index: qi }, narrationSettings()));
-        var aText = N.buildAnswerLine(q, narrationSettings());
-        if (onStep) onStep(qi, questions.length, 'Making voice for question ' + (qi + 1) + ' of ' + questions.length + '…');
-        return Gemini.synthesize(nText).then(function (blob) { return Gemini.decodeWav(blob, audioCtx); })
-          .then(function (buf) {
-            return Gemini.synthesize(aText).then(function (blob2) { return Gemini.decodeWav(blob2, audioCtx); })
-              .then(function (buf2) { results.push({ narration: buf, answer: buf2 }); })
-              .catch(function () { results.push({ narration: buf, answer: null }); });
-          })
-          .catch(function (err) {
-            console.warn('Voice failed for question ' + (qi + 1) + ':', err);
-            results.push({ narration: null, answer: null });
+        if (!Gemini.hasVoice()) {
+          perQuestion.push({ question: null, options: null, answer: null });
+          return;
+        }
+        var settings = Object.assign({ index: qi }, narrationSettings());
+        if (onStep) onStep(qi, questions.length,
+          'Making voice for question ' + (qi + 1) + ' of ' + questions.length + '…');
+        return synthClip(N.buildQuestionLine(q, settings), audioCtx)
+          .then(function (qBuf) {
+            return synthClip(N.buildOptionsLine(q, settings), audioCtx)
+              .then(function (oBuf) {
+                return synthClip(N.buildAnswerLine(q, settings), audioCtx)
+                  .then(function (aBuf) {
+                    perQuestion.push({ question: qBuf, options: oBuf, answer: aBuf });
+                  });
+              });
           });
       });
     });
-    return chain.then(function () { return results; });
+    if (Gemini.hasVoice()) {
+      chain = chain.then(function () {
+        if (onStep) onStep(questions.length, questions.length, 'Making outro voice…');
+        return synthClip(outroText(), audioCtx)
+          .then(function (buf) { outro = buf; });
+      });
+    }
+    return chain.then(function () {
+      return { intro: intro, outro: outro, perQuestion: perQuestion };
+    });
   }
 
   function showResult(result, questions) {
@@ -233,7 +283,7 @@
     video.hidden = false;
     var dl = $('downloadBtn');
     dl.href = url;
-    dl.download = 'one-studio-video-' + questions.length + 'q.webm';
+    dl.download = 'one-studio-video-' + questions.length + 'q.' + (result.format || 'webm');
     dl.hidden = false;
     var mb = (result.blob.size / 1048576).toFixed(2);
     var voiceNote = Gemini.hasVoice() ? 'voice: Gemini TTS' : 'voice: silent (no password set)';
@@ -244,11 +294,13 @@
       ' · clock: ' + (result.clock || 'audio') +
       (result.finalizedBy && result.finalizedBy !== 'onstop' ? ' · finalized by ' + result.finalizedBy + ' (onstop did not fire)' : '');
     $('renderMeta').textContent =
-      'Format: WebM (' + result.mimeType + ') · 1080×1920 · ' + questions.length + ' question' + (questions.length === 1 ? '' : 's') +
+      'Format: ' + (result.format || 'webm').toUpperCase() + ' (' + result.mimeType + ') · 1080×1920 · ' + questions.length + ' question' + (questions.length === 1 ? '' : 's') +
       '\nVideo length: ' + (result.durationMs / 1000).toFixed(1) + 's · rendered in ' + (result.renderMs / 1000).toFixed(1) + 's · file: ' + mb + ' MB' +
       '\n' + voiceNote + ' · template: ' + ui.template + ' · format: ' + ui.format +
       '\n' + diagLine +
-      '\nNote: MP4 via WebCodecs is not in v1 (no in-browser MP4 muxer) — WebM plays in Chrome/Firefox and converts freely.';
+      (result.format === 'mp4'
+        ? '\nOffline render: voice and picture are locked to one timeline — no drift.'
+        : '\nRealtime fallback render (this browser has no offline encoder).');
     setProgress(1, 'Done — play the preview, then download.');
   }
 
@@ -264,22 +316,32 @@
     $('renderMeta').textContent = '';
     var audioCtx = null;
     var audio = null;
+    var introAudio = null;
+    var outroAudio = null;
     var voiceFailed = 0;
+    var topic = $('videoTopic').value.trim() || ui.topic;
     setProgress(0, label + ' — preparing…');
     var prep = Promise.resolve();
     if (Gemini.hasVoice()) {
       audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      prep = makeAudio(questions, audioCtx, function (qi, total, msg) {
+      prep = makeAudio(questions, topic, audioCtx, function (qi, total, msg) {
         setProgress((qi / total) * 0.3, msg);
       }).then(function (a) {
-        audio = a;
-        voiceFailed = a.filter(function (x) { return !x.narration && !x.answer; }).length;
+        audio = a.perQuestion;
+        introAudio = a.intro;
+        outroAudio = a.outro;
+        voiceFailed = a.perQuestion.filter(function (x) {
+          return !x.question && !x.options && !x.answer;
+        }).length;
       });
     }
     return prep.then(function () {
       return Render.renderVideo({
         questions: questions,
-        topic: $('videoTopic').value.trim() || ui.topic,
+        topic: topic,
+        introAudio: introAudio,
+        outroAudio: outroAudio,
+        introTagline: introTagline(topic),
         title: ui.top100Title,
         templateName: ui.template,
         format: ui.format,
@@ -587,7 +649,7 @@
     bindSwitch('swSpeakOptions', 'speakOptions');
 
     $('thinkTime').addEventListener('change', function () {
-      ui.thinkTime = Math.max(2, Math.min(15, parseInt($('thinkTime').value, 10) || 5));
+      ui.thinkTime = Math.max(2, Math.min(15, parseInt($('thinkTime').value, 10) || 10));
       $('thinkTime').value = ui.thinkTime;
       saveUI();
     });
@@ -596,7 +658,7 @@
       var out = $('voiceCheckResult');
       if (!Gemini.hasVoice()) { out.textContent = 'No voice password set — add one in Settings to hear a voice check.'; return; }
       out.textContent = 'Checking voice…';
-      Gemini.synthesize('Question 1. What is the chemical symbol of sodium? Option A: Na. The correct answer is A, Na.')
+      Gemini.synthesize('Question 1. What is the chemical symbol of sodium? A Na. B So. The correct answer is A: Na.')
         .then(function (blob) {
           var url = URL.createObjectURL(blob);
           var audio = new Audio(url);
