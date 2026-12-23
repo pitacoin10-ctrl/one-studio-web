@@ -242,6 +242,20 @@
       optionBg: '#f2f6fb', optionBorder: '#c9d6e6', correct: '#2FBF71',
       wrong: '#9aa5bd', bar: '#f0b428',
       layout: 'stack', qStyle: 'bar', optStyle: 'bar', timerStyle: 'bar', bgStyle: 'gradient', look: 'top100'
+    },
+    // Money Quiz channel look (owner 2026-12-23): navy glass question
+    // card, gold QUESTION pill, attractive 2x2 coloured option cards
+    // (A blue, B purple, C amber, D pink) with round letter badges,
+    // gradient + shadow; correct turns green with a check, rest dim.
+    // Same design as the approved sample, drawn by the web renderer so
+    // voice and picture share one clock (sync by construction).
+    'Money Quiz': {
+      bg: '#122a60', bg2: '#07122c', card: '#173069', ink: '#ffffff',
+      optInk: '#141c36',
+      muted: '#c9d4f5', accent: '#f5b731', accentInk: '#1e1804',
+      optionBg: '#ffffff', optionBorder: 'transparent', correct: '#22c55e',
+      wrong: '#5b6b96', bar: '#22c55e',
+      layout: 'grid', qStyle: 'card', optStyle: 'card', timerStyle: 'ring', bgStyle: 'gradient', look: 'moneyquiz'
     }
   };
 
@@ -356,7 +370,7 @@
     }
     ctx.restore();
   }
-  function drawIntroFrame(ctx, t) {
+  function drawIntroFrame(ctx, t, tagline) {
     var grad = ctx.createLinearGradient(0, 0, 0, H);
     grad.addColorStop(0, '#14326e'); grad.addColorStop(1, '#0a3a34');
     ctx.fillStyle = grad; ctx.fillRect(0, 0, W, H);
@@ -409,7 +423,7 @@
       ctx.fillStyle = '#c9d4f5';
       ctx.font = '700 42px system-ui, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('CREDIT SCORE  •  DEBT  •  BUDGETING', W / 2, 1160 + (1 - tp) * 24);
+      ctx.fillText(tagline || 'CREDIT SCORE  \u2022  DEBT  \u2022  BUDGETING', W / 2, 1160 + (1 - tp) * 24);
       ctx.globalAlpha = 1;
     }
     // Shine sweep.
@@ -970,7 +984,139 @@
       case 'centred': drawCentredLook(ctx, tpl, state); break;
       case 'ringtimer': drawRingTimerLook(ctx, tpl, state); break;
       case 'top100': drawTop100Look(ctx, tpl, state); break;
+      case 'moneyquiz': drawMoneyQuizLook(ctx, tpl, state); break;
       default: drawBackground(ctx, tpl); drawTopBar(ctx, tpl, state); break;
+    }
+  }
+
+
+  // Money Quiz look: approved sample design in the web renderer.
+  function drawMoneyQuizLook(ctx, tpl, state) {
+    var q = state.question;
+    var ACCENTS = ['#3b82f6', '#a855f7', '#f59e0b', '#ec4899'];
+    // Static background cached once: redrawing gradient+dots every
+    // frame starves the audio clock on weak CPUs and breaks sync.
+    if (!drawMoneyQuizLook.bgCache) {
+      var bc = document.createElement('canvas'); bc.width = W; bc.height = H;
+      var b = bc.getContext('2d');
+      var grad = b.createLinearGradient(0, 0, 0, H);
+      grad.addColorStop(0, '#122a60'); grad.addColorStop(1, '#07122c');
+      b.fillStyle = grad; b.fillRect(0, 0, W, H);
+      var glow = b.createRadialGradient(W / 2, 120, 40, W / 2, 120, 760);
+      glow.addColorStop(0, 'rgba(56,110,220,0.45)'); glow.addColorStop(1, 'rgba(56,110,220,0)');
+      b.fillStyle = glow; b.fillRect(0, 0, W, 900);
+      b.fillStyle = 'rgba(255,255,255,0.06)';
+      for (var dy = 60; dy < H; dy += 72) for (var dx = 60; dx < W; dx += 72) {
+        b.beginPath(); b.arc(dx, dy, 3, 0, Math.PI * 2); b.fill();
+      }
+      b.strokeStyle = 'rgba(245,183,49,0.8)'; b.lineWidth = 5;
+      [[24,24,1,1],[W-24,24,-1,1],[24,H-24,1,-1],[W-24,H-24,-1,-1]].forEach(function (c) {
+        b.beginPath(); b.moveTo(c[0] + c[2] * 54, c[1]); b.lineTo(c[0], c[1]);
+        b.lineTo(c[0], c[1] + c[3] * 54); b.stroke();
+      });
+      drawMoneyQuizLook.bgCache = bc;
+    }
+    ctx.drawImage(drawMoneyQuizLook.bgCache, 0, 0);
+    // Gold QUESTION pill (logo pill is drawn above by drawFrame).
+    var pill = 'QUESTION ' + (state.index + 1) + ' OF ' + state.total;
+    ctx.font = '800 40px system-ui, sans-serif';
+    var pw = ctx.measureText(pill).width + 72;
+    ctx.fillStyle = '#f5b731';
+    roundRect(ctx, (W - pw) / 2, 126, pw, 72, 36); ctx.fill();
+    ctx.fillStyle = '#1e1804'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(pill, W / 2, 164);
+    // Progress bar.
+    ctx.fillStyle = '#33456e'; roundRect(ctx, 90, 224, W - 180, 14, 7); ctx.fill();
+    var prog = (state.index + (state.phase === 'answer' ? 1 : 0.5)) / Math.max(1, state.total);
+    ctx.fillStyle = '#22c55e'; roundRect(ctx, 90, 224, (W - 180) * prog, 14, 7); ctx.fill();
+    // Glass question card.
+    ctx.font = '700 56px system-ui, sans-serif';
+    var qLines = wrapText(ctx, q.question, W - 220);
+    var cardY = 272, cardH = 64 + qLines.length * 72;
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.45)'; ctx.shadowBlur = 28; ctx.shadowOffsetY = 10;
+    var cg = ctx.createLinearGradient(0, cardY, 0, cardY + cardH);
+    cg.addColorStop(0, '#173069'); cg.addColorStop(1, '#0d1e48');
+    ctx.fillStyle = cg; roundRect(ctx, 64, cardY, W - 128, cardH, 32); ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle = 'rgba(147,197,253,0.6)'; ctx.lineWidth = 3;
+    roundRect(ctx, 64, cardY, W - 128, cardH, 32); ctx.stroke();
+    ctx.fillStyle = '#ffffff'; ctx.textBaseline = 'alphabetic';
+    qLines.forEach(function (line, i) { ctx.fillText(line, W / 2, cardY + 78 + i * 72); });
+    // Attractive 2x2 option cards.
+    var oy = cardY + cardH + 44, ow = (W - 128 - 32) / 2, oh = 330;
+    q.options.forEach(function (opt, i) {
+      var x = 64 + (i % 2) * (ow + 32), y = oy + Math.floor(i / 2) * (oh + 32);
+      var isCorrect = state.phase === 'answer' && LETTERS[i] === q.correct;
+      var isDim = state.phase === 'answer' && !isCorrect;
+      ctx.save();
+      ctx.shadowColor = isCorrect ? 'rgba(34,197,94,0.75)' : 'rgba(0,0,0,0.5)';
+      ctx.shadowBlur = isCorrect ? 36 : 24; ctx.shadowOffsetY = 10;
+      var og = ctx.createLinearGradient(0, y, 0, y + oh);
+      if (isCorrect) { og.addColorStop(0, '#22c55e'); og.addColorStop(1, '#15803d'); }
+      else if (isDim) { og.addColorStop(0, '#1e2948'); og.addColorStop(1, '#141e3a'); }
+      else { og.addColorStop(0, '#ffffff'); og.addColorStop(1, '#dbe4f8'); }
+      ctx.fillStyle = og; roundRect(ctx, x, y, ow, oh, 30); ctx.fill();
+      ctx.restore();
+      if (!isCorrect) {
+        ctx.strokeStyle = isDim ? 'rgba(90,105,150,0.6)' : ACCENTS[i]; ctx.lineWidth = 5;
+        roundRect(ctx, x, y, ow, oh, 30); ctx.stroke();
+      }
+      // Accent stripe.
+      ctx.fillStyle = isCorrect ? '#ffffff' : (isDim ? '#5a6996' : ACCENTS[i]);
+      ctx.save(); roundRect(ctx, x, y, ow, oh, 30); ctx.clip();
+      ctx.fillRect(x, y, 22, oh); ctx.restore();
+      // Round letter badge, gradient.
+      var bx = x + ow / 2, by = y + 78, br = 46;
+      var bg2 = ctx.createLinearGradient(0, by - br, 0, by + br);
+      if (isCorrect) { bg2.addColorStop(0, '#ffffff'); bg2.addColorStop(1, '#d1fae5'); }
+      else if (isDim) { bg2.addColorStop(0, '#475578'); bg2.addColorStop(1, '#33415f'); }
+      else { bg2.addColorStop(0, lighter(ACCENTS[i], 0.25)); bg2.addColorStop(1, darker(ACCENTS[i], 0.65)); }
+      ctx.fillStyle = bg2;
+      ctx.beginPath(); ctx.arc(bx, by, br, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(bx, by, br, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = isCorrect ? '#15803d' : '#ffffff';
+      ctx.font = '800 52px system-ui, sans-serif'; ctx.textBaseline = 'middle';
+      ctx.fillText(LETTERS[i], bx, by + 3);
+      // Option text.
+      ctx.fillStyle = isCorrect ? '#ffffff' : (isDim ? '#94a3c4' : '#141c36');
+      ctx.font = '700 46px system-ui, sans-serif';
+      var lines = wrapText(ctx, opt, ow - 72).slice(0, 4);
+      lines.forEach(function (line, li) {
+        ctx.fillText(line, bx, y + 178 + li * 58);
+      });
+      ctx.textBaseline = 'alphabetic';
+      if (isCorrect) {
+        var cx = x + ow - 52, cy = y + 52;
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath(); ctx.arc(cx, cy, 34, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#f5b731'; ctx.lineWidth = 5;
+        ctx.beginPath(); ctx.arc(cx, cy, 34, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = '#15803d'; ctx.lineWidth = 9; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(cx - 16, cy + 1); ctx.lineTo(cx - 5, cy + 14);
+        ctx.lineTo(cx + 18, cy - 15); ctx.stroke();
+      }
+    });
+    var bottomY = oy + oh * 2 + 32;
+    if (state.phase === 'countdown') {
+      var cx2 = W / 2, cy2 = Math.min(H - 150, bottomY + 130), rr = 92;
+      ctx.fillStyle = 'rgba(8,20,48,0.92)';
+      ctx.beginPath(); ctx.arc(cx2, cy2, rr, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#f5b731'; ctx.lineWidth = 6;
+      ctx.beginPath(); ctx.arc(cx2, cy2, rr, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = '#22c55e'; ctx.lineWidth = 12;
+      ctx.beginPath();
+      ctx.arc(cx2, cy2, rr, -Math.PI / 2,
+        -Math.PI / 2 + Math.PI * 2 * (state.countdownLeft / Math.max(1, state.countdownTotal)));
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff'; ctx.font = '800 84px system-ui, sans-serif';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(Math.ceil(state.countdownLeft)), cx2, cy2 + 4);
+      ctx.textBaseline = 'alphabetic';
+    } else if (state.phase === 'answer') {
+      ctx.fillStyle = '#22c55e'; ctx.font = '800 48px system-ui, sans-serif';
+      ctx.fillText('CORRECT ANSWER: ' + q.correct, W / 2, Math.min(H - 90, bottomY + 110));
     }
   }
 
@@ -1554,7 +1700,7 @@
 
       var audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       var audioDest = audioCtx.createMediaStreamDestination();
-      var videoStream = canvas.captureStream(30);
+      var videoStream = canvas.captureStream(15);
 
       // The recorder is created in beginRecording(), after the
       // AudioContext resume check: whether the context runs decides
@@ -1605,6 +1751,10 @@
       // the wall clock when it is suspended (a suspended context's
       // currentTime never advances, which used to stall the render).
       function elapsedNow() {
+        // Audio clock ONLY when voice plays: visual phase and voice
+        // share it, so they cannot drift apart. (A wall-clock floor
+        // was tried and removed — it ran the picture ahead of a
+        // lagging audio clock and broke sync.)
         if (clockMode === 'audio') return Math.max(0, audioCtx.currentTime - startCtxTime);
         return Math.max(0, (performance.now() - wallStart) / 1000);
       }
@@ -1614,7 +1764,11 @@
       // otherwise from a speech estimate (silent render).
       var N = window.OneStudioNarration;
       var timeline = [];
-      var t = INTRO_SECS; // channel intro plays first, every video
+      // Intro holds while the welcome voice plays (same clock as the
+      // questions, so voice and picture cannot drift apart).
+      var introSecs = INTRO_SECS;
+      if (opts.introAudio) introSecs = Math.max(INTRO_SECS, 0.8 + opts.introAudio.duration + 0.3);
+      var t = introSecs; // channel intro plays first, every video
       questions.forEach(function (q, qi) {
         var a = (opts.audio && opts.audio[qi]) || {};
         var narrationText = N.buildNarration(q, Object.assign({ index: qi }, opts.narrationSettings));
@@ -1631,7 +1785,7 @@
         t = entry.answer.start + answerSecs + 0.4; // small gap between questions
       });
       var totalSecs = t;
-      var hasVoice = timeline.some(function (e) { return e.narration.buffer || e.answer.buffer; });
+      var hasVoice = !!opts.introAudio || timeline.some(function (e) { return e.narration.buffer || e.answer.buffer; });
 
       function playBuffer(buffer, when) {
         if (!buffer) return;
@@ -1691,9 +1845,11 @@
             if (useAudio) {
               clockMode = 'audio';
               audioMode = 'voice';
+              wallStart = performance.now();
               startCtxTime = audioCtx.currentTime + 0.25;
               stream = new MediaStream(
                 videoStream.getVideoTracks().concat(audioDest.stream.getAudioTracks()));
+              if (opts.introAudio) playBuffer(opts.introAudio, startCtxTime + 0.8);
               timeline.forEach(function (entry) {
                 playBuffer(entry.narration.buffer, startCtxTime + entry.narration.start);
                 playBuffer(entry.answer.buffer, startCtxTime + entry.answer.start);
@@ -1707,7 +1863,7 @@
               stream = videoStream;
             }
             try {
-              recorder = new MediaRecorder(stream, mimeType ? { mimeType: mimeType, videoBitsPerSecond: 8000000 } : undefined);
+              recorder = new MediaRecorder(stream, mimeType ? { mimeType: mimeType, videoBitsPerSecond: 2200000 } : undefined);
             } catch (e) { return fail(e); }
             recorder.ondataavailable = function (e) {
               if (e.data && e.data.size) {
@@ -1740,6 +1896,8 @@
       // the recorder exists is caught. Past the video length + 30s,
       // end it with a plain error. Cleared on settle.
       overallTimer = setTimeout(function () {
+        // Never throw away a recorded video: settle from chunks.
+        if (!settled && chunks.length) { settleFromChunks('deadline'); return; }
         if (!settled) fail(new Error(
           'Render timed out — the recorder did not finish within ' +
           Math.round(totalSecs + OVERALL_DEADLINE_EXTRA_MS / 1000) +
@@ -1747,7 +1905,7 @@
           '(chunks: ' + chunks.length + ', recorder: ' +
           (recorder ? recorder.state : '(none)') + ', audio: ' + audioMode + '). ' +
           'Try Chrome on Android or desktop Chrome.'));
-      }, totalSecs * 1000 + OVERALL_DEADLINE_EXTRA_MS);
+      }, totalSecs * 1600 + 60000);
       // FIX2: with no voice there is nothing for the AudioContext to
       // play, so skip the resume wait and record video-only straight
       // away (also removes a 1s delay from silent renders).
@@ -1875,7 +2033,7 @@
       function tick() {
         var elapsed = elapsedNow();
         var f = frameAt(elapsed);
-        if (elapsed < INTRO_SECS) drawIntroFrame(ctx, elapsed);
+        if (elapsed < introSecs) drawIntroFrame(ctx, Math.min(elapsed, INTRO_SECS - 0.05), opts.introTagline);
         else drawFrame(ctx, tpl, {
           question: f.entry.question,
           index: f.entry.index,
@@ -2235,7 +2393,7 @@
               stream = videoStream;
             }
             try {
-              recorder = new MediaRecorder(stream, mimeType ? { mimeType: mimeType, videoBitsPerSecond: 8000000 } : undefined);
+              recorder = new MediaRecorder(stream, mimeType ? { mimeType: mimeType, videoBitsPerSecond: 2200000 } : undefined);
             } catch (e) { return fail(e); }
             recorder.ondataavailable = function (e) {
               if (e.data && e.data.size) {
