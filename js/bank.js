@@ -605,6 +605,18 @@
     scheduleCloudPush();
   }
 
+  // Multi-tab: doosri tab ne bank badla to local cache se dobara
+  // parho — Cloudflare ko dobara nahi bulana (woh tab khud save
+  // kar rahi hai), warna har tabdeeli par sync ka shor hoga.
+  function reloadLocal() {
+    try {
+      var raw = localStorage.getItem(STORAGE_KEY);
+      var parsed = raw ? JSON.parse(raw) : [];
+      bank = Array.isArray(parsed) ? validQuestions(parsed) : [];
+    } catch (e) { /* purana bank barqarar */ }
+    return bank.slice();
+  }
+
   // Import CSV. Default mode is 'merge': new questions are appended
   // to the existing bank and duplicates (same normalized question +
   // options + correct, whether already in the bank or repeated inside
@@ -807,6 +819,7 @@
     HEADER: HEADER,
     CLOUD_CAP: CLOUD_CAP,
     load: load,
+    reloadLocal: reloadLocal,
     save: save,
     importCSVText: importCSVText,
     questionsToCSV: questionsToCSV,

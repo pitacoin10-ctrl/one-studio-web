@@ -64,6 +64,7 @@
   var bankCollapsedTopics = {};
   var previewIndex = 0;
   var editingIndex = -1;
+  var editReturnView = ''; // Review se Edit khule to save ke baad wapas Review
   var currentView = 'dashboard';
   // Design Studio mock state (applied 2026-12-24): tab, category,
   // page — templates 12-12 ke pages mein, scrolling khatam.
@@ -683,6 +684,7 @@
         try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(ui)); } catch (e) { /* ignore */ }
       }
       if (Array.isArray(settings.selection)) {
+        cachedSelection = settings.selection;
         try { localStorage.setItem(SELECTION_KEY, JSON.stringify(settings.selection)); } catch (e) { /* ignore */ }
       }
       if (settings.review) {
@@ -853,21 +855,36 @@
     a.remove();
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
   }
-  function copyText(text, label) {
-    function done() { toast(label + ' copy ho gaya.'); }
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(done, function () {
-        toast('Copy nahi hua — text select karke copy karein.');
-      });
-    } else {
+  // Copy ka sach: clipboard fail ho to purana tareeqa try hota hai,
+  // woh bhi fail ho to asal field select karke saaf toast aata hai —
+  // jhoota "copy ho gaya" kabhi nahi (chhota bug fix 2026-12-24).
+  function copyText(text, label, sourceEl) {
+    function done() { toast(label + ' copy ho gaya.'); return true; }
+    function failed() {
+      if (sourceEl && sourceEl.select) {
+        try { sourceEl.focus(); sourceEl.select(); } catch (e) { /* ignore */ }
+      }
+      toast('Copy nahi hua — text select ho gaya hai, ab khud copy karein.', true);
+      return false;
+    }
+    function fallback() {
       var ta = document.createElement('textarea');
       ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
       document.body.appendChild(ta);
       ta.select();
-      try { document.execCommand('copy'); done(); }
-      catch (e) { toast('Copy nahi hua — text select karke copy karein.'); }
+      ta.setSelectionRange(0, ta.value.length);
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
       ta.remove();
+      return ok ? done() : failed();
     }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text).then(done, fallback);
+    }
+    return Promise.resolve(fallback());
   }
 
   /* ---------- YouTube pack ---------- */
@@ -899,14 +916,19 @@
       .filter(function (t) { return t; }).join(', ');
     return { title: title.slice(0, 100), description: desc, tags: tags };
   }
+  // Quiz pack New Video screen par, Finance pack Finance screen
+  // par — pehle finance video ka pack bhi New Video par khulta tha
+  // aur Finance screen par pack tha hi nahi (chhota bug fix).
   function showYoutubePack(entry) {
     lastYtEntry = entry;
     var pack = entry.yt || youtubePackFor(entry);
     entry.yt = pack;
-    if ($('ytTitle')) $('ytTitle').value = pack.title;
-    if ($('ytDesc')) $('ytDesc').value = pack.description;
-    if ($('ytTags')) $('ytTags').value = pack.tags;
-    if ($('ytPack')) $('ytPack').hidden = false;
+    var prefix = entry.kind === 'finance' ? 'finYt' : 'yt';
+    if ($(prefix + 'Title')) $(prefix + 'Title').value = pack.title;
+    if ($(prefix + 'Desc')) $(prefix + 'Desc').value = pack.description;
+    if ($(prefix + 'Tags')) $(prefix + 'Tags').value = pack.tags;
+    if ($(prefix + 'Pack')) $(prefix + 'Pack').hidden = false;
+    return prefix + 'Pack';
   }
   function downloadThumbnail(entry) {
     var canvas = document.createElement('canvas');
@@ -916,8 +938,38 @@
     function finish() {
       canvas.toBlob(function (blob) {
         if (blob) downloadBlob(blob, 'thumbnail-1280x720.png');
-        else toast('Thumbnail nahi bana.');
+        else toast('Thumbnail nahi bana.', true);
       }, 'image/png');
+    }
+    // Frame ko 1280x720 mein stretch NAHI karna: asal ratio barqarar
+    // rakh kar beech mein fit karo, aas paas navy bhar do.
+    function drawContain(frame) {
+      var grad0 = ctx.createLinearGradient(0, 0, 1280, 720);
+      grad0.addColorStop(0, '#0a2346'); grad0.addColorStop(1, '#122a60');
+      ctx.fillStyle = grad0; ctx.fillRect(0, 0, 1280, 720);
+      var scale = Math.min(1280 / frame.width, 720 / frame.height);
+      var w = Math.round(frame.width * scale);
+      var h = Math.round(frame.height * scale);
+      ctx.drawImage(frame, Math.round((1280 - w) / 2),
+        Math.round((720 - h) / 2), w, h);
+    }
+    if (entry.kind === 'finance' && entry.items && entry.items[0] &&
+        Render.previewFinanceFrameDataURL) {
+      try {
+        var finImg = new Image();
+        finImg.onload = function () { drawContain(finImg); finish(); };
+        finImg.onerror = function () { toast('Thumbnail nahi bana.', true); };
+        finImg.src = Render.previewFinanceFrameDataURL(entry.items[0],
+          entry.lang || finState.lang,
+          entry.channelName || entry.channel || ui.channelName,
+          'question', {
+            aspect: '16:9', lang: entry.lang || finState.lang,
+            channelName: entry.channelName || entry.channel,
+            tagline: entry.tagline || ui.tagline,
+            photoBg: ui.photoBg || ''
+          });
+        return;
+      } catch (e) { /* text thumbnail fallback */ }
     }
     if (q && Render.previewFrame) {
       try {
@@ -930,7 +982,7 @@
             tagline: entry.tagline || ui.tagline, phase: 'question',
             index: 0, total: entry.count || 1
           }));
-        ctx.drawImage(frame, 0, 0, 1280, 720);
+        drawContain(frame);
         finish();
         return;
       } catch (e) { /* text thumbnail fallback */ }
@@ -958,9 +1010,12 @@
   }
 
   var toastTimer = null;
-  function toast(msg) {
+  function toast(msg, isError) {
     var el = $('toast');
     el.textContent = msg;
+    el.setAttribute('role', isError ? 'alert' : 'status');
+    el.setAttribute('aria-live', isError ? 'assertive' : 'polite');
+    el.classList.toggle('error', Boolean(isError));
     el.classList.add('show');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { el.classList.remove('show'); }, 2600);
@@ -968,15 +1023,28 @@
 
   function setProgress(frac, text) {
     $('renderBox').hidden = false;
-    $('renderBar').style.width = Math.round(Math.max(0, Math.min(1, frac)) * 100) + '%';
+    var pct = Math.round(Math.max(0, Math.min(1, frac)) * 100);
+    $('renderBar').style.width = pct + '%';
+    if ($('renderProgress')) $('renderProgress').setAttribute('aria-valuenow', String(pct));
     $('renderStatus').textContent = text;
   }
 
   /* ---------- pickers ---------- */
 
   function closePickers(except) {
-    ['topicPicker', 'questionsPicker', 'templatePicker'].forEach(function (id) {
-      if (id !== except) $(id).hidden = true;
+    [['topicPicker', 'topicRow'], ['questionsPicker', 'questionsRow'],
+     ['templatePicker', 'templateRow']].forEach(function (pair) {
+      if (pair[0] !== except) {
+        $(pair[0]).hidden = true;
+        if ($(pair[1])) $(pair[1]).setAttribute('aria-expanded', 'false');
+      }
+    });
+  }
+  function syncPickerExpanded() {
+    [['topicPicker', 'topicRow'], ['questionsPicker', 'questionsRow'],
+     ['templatePicker', 'templateRow']].forEach(function (pair) {
+      if ($(pair[1])) $(pair[1]).setAttribute('aria-expanded',
+        String(!$(pair[0]).hidden));
     });
   }
 
@@ -1298,7 +1366,8 @@
     renderDashboard();
   }
 
-  function openQuestionForm(index) {
+  function openQuestionForm(index, returnView) {
+    editReturnView = returnView || '';
     editingIndex = typeof index === 'number' ? index : -1;
     var q = editingIndex >= 0 ? Bank.all[editingIndex] : null;
     $('addQuestionTitle').textContent = q ? 'Edit question' : 'Add question';
@@ -1321,6 +1390,7 @@
     $('aqNotes').value = q ? (q.notes || '') : '';
     $('addQuestionCard').hidden = false;
     $('addQuestionCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if ($('aqQuestion')) $('aqQuestion').focus();
   }
 
   // Ek sawal ka check: pehle local heuristic, phir Gemini AI check.
@@ -1412,6 +1482,10 @@
           : '<div class="check-result muted">Abhi check nahi hua — AI check dabayen.</div>') +
         '</div>' +
         '<div class="acts"><button type="button" class="btn small ai-check">AI check</button>' +
+        '<button type="button" class="btn small edit-review" aria-label="Edit this question">✎ Edit</button>' +
+        (check && check.suggestedCorrect && check.suggestedCorrect !== q.correct
+          ? '<button type="button" class="btn small navy apply-suggested">Apply suggested ' +
+            esc(check.suggestedCorrect) + '</button>' : '') +
         '<button type="button" class="btn small primary keep">Keep ✓</button>' +
         '<button type="button" class="btn small danger reject">Reject</button></div>';
       div.querySelector('.ai-check').addEventListener('click', function (ev) {
@@ -1421,6 +1495,30 @@
           toast(r.ok ? 'Check theek hai.' : 'Check mein ' + r.issues.length + ' masla/maslay mile.');
           renderBank();
         });
+      });
+      div.querySelector('.edit-review').addEventListener('click', function () {
+        var idx = Bank.all.indexOf(q);
+        if (idx < 0) { toast('Sawal bank mein nahi mila — page refresh karein.', true); return; }
+        showView('bank');
+        openQuestionForm(idx, 'review');
+      });
+      var applyBtn = div.querySelector('.apply-suggested');
+      if (applyBtn) applyBtn.addEventListener('click', function () {
+        var idx = Bank.all.indexOf(q);
+        var suggested = check && check.suggestedCorrect;
+        if (idx < 0 || 'ABCD'.indexOf(suggested) < 0) {
+          toast('Suggested jawab apply nahi hua — dobara AI check karein.', true);
+          return;
+        }
+        Bank.replaceAt(idx, Object.assign({}, q, { correct: suggested }));
+        // Tajweez lag gayi; purana check ab is sawal par nahi lagta.
+        var map = aiCheckMap();
+        delete map[questionKey(q)];
+        cachedAiMap = map;
+        statusCache = (typeof WeakMap !== 'undefined') ? new WeakMap() : null;
+        saveJSON(CHECKS_KEY, map);
+        toast('Sahi jawab ' + suggested + ' lag gaya — Keep karne se pehle khud bhi dekh lein.');
+        renderBank();
       });
       div.querySelector('.keep').addEventListener('click', function () {
         setQuestionStatus(q, 'verified');
@@ -1574,9 +1672,9 @@
         toast('Long 16:9 set ho gaya.');
       });
       card.querySelector('.yt').addEventListener('click', function () {
-        showYoutubePack(v);
-        showView('new');
-        var pack = $('ytPack');
+        var packId = showYoutubePack(v);
+        showView(v.kind === 'finance' ? 'finance' : 'new');
+        var pack = $(packId);
         if (pack) pack.scrollIntoView({ behavior: 'smooth', block: 'start' });
       });
       grid.appendChild(card);
@@ -1603,6 +1701,7 @@
       var b = document.createElement('button');
       b.type = 'button';
       b.className = 'chip' + (ui.topic === t ? ' active' : '');
+      b.setAttribute('aria-pressed', String(ui.topic === t));
       b.textContent = t;
       b.addEventListener('click', function () {
         ui.topic = Bank.topics().indexOf(t) >= 0 ? t : 'All topics';
@@ -1633,6 +1732,7 @@
       var b = document.createElement('button');
       b.type = 'button';
       b.className = 'chip' + (ui.topic === t ? ' active' : '');
+      b.setAttribute('aria-pressed', String(ui.topic === t));
       b.textContent = t;
       b.addEventListener('click', function () {
         ui.topic = t;
@@ -1708,7 +1808,10 @@
       v.classList.toggle('active', v.id === 'view-' + name);
     });
     document.querySelectorAll('[data-nav]').forEach(function (b) {
-      b.classList.toggle('active', b.getAttribute('data-nav') === name);
+      var on = b.getAttribute('data-nav') === name;
+      b.classList.toggle('active', on);
+      if (on) b.setAttribute('aria-current', 'page');
+      else b.removeAttribute('aria-current');
     });
     var titles = VIEW_TITLES[name] || [name, ''];
     $('pageTitle').textContent = titles[0];
@@ -1717,6 +1820,7 @@
       ['review', 'design', 'finance', 'settings'].indexOf(name) >= 0);
     $('moreSheet').hidden = true;
     $('sheetBackdrop').hidden = true;
+    if ($('moreBtn')) $('moreBtn').setAttribute('aria-expanded', 'false');
     $('mainScroll').scrollTop = 0;
     if (name === 'dashboard') renderDashboard();
     if (name === 'bank') { renderBank(); Bank.syncIfStale(); }
@@ -1739,18 +1843,23 @@
       var on = parseInt(b.getAttribute('data-think'), 10) === ui.thinkTime;
       b.classList.toggle('active', on);
       b.classList.toggle('gold-on', on);
+      b.setAttribute('aria-pressed', String(on));
     });
     if ($('thinkTime')) $('thinkTime').value = ui.thinkTime;
   }
   function syncCountSeg() {
     document.querySelectorAll('#countSeg button').forEach(function (b) {
       var v = b.getAttribute('data-count');
-      b.classList.toggle('active', v !== 'custom' && parseInt(v, 10) === ui.count);
+      var on = v !== 'custom' && parseInt(v, 10) === ui.count;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', String(on));
     });
   }
   function syncPickSeg() {
     document.querySelectorAll('#pickSeg button').forEach(function (b) {
-      b.classList.toggle('active', b.getAttribute('data-pick') === ui.pickMode);
+      var on = b.getAttribute('data-pick') === ui.pickMode;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', String(on));
     });
     var hint = $('pickHint');
     if (hint) hint.textContent = ui.pickMode === 'manual'
@@ -2448,7 +2557,9 @@
 
   function finSetProgress(frac, text) {
     $('finRenderBox').hidden = false;
-    $('finRenderBar').style.width = Math.round(Math.max(0, Math.min(1, frac)) * 100) + '%';
+    var pct = Math.round(Math.max(0, Math.min(1, frac)) * 100);
+    $('finRenderBar').style.width = pct + '%';
+    if ($('finRenderProgress')) $('finRenderProgress').setAttribute('aria-valuenow', String(pct));
     $('finRenderStatus').textContent = text;
   }
 
@@ -2609,10 +2720,12 @@
       var open = sheet.hidden;
       sheet.hidden = !open;
       $('sheetBackdrop').hidden = !open;
+      $('moreBtn').setAttribute('aria-expanded', String(open));
     });
     $('sheetBackdrop').addEventListener('click', function () {
       $('moreSheet').hidden = true;
       $('sheetBackdrop').hidden = true;
+      $('moreBtn').setAttribute('aria-expanded', 'false');
     });
     document.querySelectorAll('#thinkSeg button, #thinkSeg2 button').forEach(function (b) {
       b.addEventListener('click', function () {
@@ -2624,7 +2737,9 @@
       b.addEventListener('click', function () {
         var v = b.getAttribute('data-count');
         if (v === 'custom') {
+          closePickers('questionsPicker');
           $('questionsPicker').hidden = false;
+          syncPickerExpanded();
           $('questionCount').focus();
           return;
         }
@@ -2837,6 +2952,7 @@
         bankShown = 200;
         document.querySelectorAll('#bankFilter button').forEach(function (x) {
           x.classList.toggle('active', x === b);
+          x.setAttribute('aria-pressed', String(x === b));
         });
         renderBank();
       });
@@ -2886,7 +3002,11 @@
       setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
     });
     $('addQuestionBtn').addEventListener('click', function () { openQuestionForm(-1); });
-    $('aqCancelBtn').addEventListener('click', function () { $('addQuestionCard').hidden = true; });
+    $('aqCancelBtn').addEventListener('click', function () {
+      $('addQuestionCard').hidden = true;
+      editingIndex = -1;
+      if (editReturnView) { var back = editReturnView; editReturnView = ''; showView(back); }
+    });
     $('aqSaveBtn').addEventListener('click', function () {
       var old = editingIndex >= 0 ? Bank.all[editingIndex] : null;
       var q = Object.assign({}, old || {}, {
@@ -2917,7 +3037,80 @@
       editingIndex = -1;
       renderBank();
       toast('Sawal save ho gaya.');
+      if (editReturnView) { var back2 = editReturnView; editReturnView = ''; showView(back2); }
     });
+  }
+
+
+  /* ---------- Multi-tab sync (chhota bug fix 2026-12-24) ----------
+     Doosri tab mein bank/settings/selection/review/history/finance
+     badle to ye tab khud taza ho jati hai. Jo field is tab mein
+     likha ja raha ho woh upar se nahi mit-ta. Render chalte hue
+     bank/history nahi badalte taake bani hui video kharab na ho. */
+  var multiTabTimer = null;
+  var multiTabKeys = {};
+  function watchMultiTab() {
+    window.addEventListener('storage', function (ev) {
+      if (!ev.key) return; // clear() — sab kuch dobara parhna parega
+      multiTabKeys[ev.key] = true;
+      clearTimeout(multiTabTimer);
+      multiTabTimer = setTimeout(applyMultiTab, 150);
+    });
+  }
+  function applyMultiTab() {
+    var keys = multiTabKeys;
+    multiTabKeys = {};
+    var active = document.activeElement;
+    var keepId = active && active.id && /INPUT|TEXTAREA|SELECT/.test(active.tagName)
+      ? active.id : '';
+    var keepValue = keepId ? active.value : null;
+    var formOpen = $('addQuestionCard') && !$('addQuestionCard').hidden;
+    var changed = false;
+
+    if (keys['one-studio-web-bank-v1'] && !renderRunning && !formOpen) {
+      Bank.reloadLocal();
+      exactQuestions = null;
+      changed = true;
+    }
+    if (keys[SELECTION_KEY]) { cachedSelection = null; changed = true; }
+    if (keys[REVIEW_KEY]) { cachedReviewMap = null; changed = true; }
+    if (keys[CHECKS_KEY]) { cachedAiMap = null; changed = true; }
+    if (keys[SELECTION_KEY] || keys[REVIEW_KEY] || keys[CHECKS_KEY] ||
+        keys['one-studio-web-bank-v1']) {
+      guardCache = {};
+      statusCache = (typeof WeakMap !== 'undefined') ? new WeakMap() : null;
+    }
+    if (keys[SETTINGS_KEY]) { loadUI(); changed = true; }
+    if (keys['one-studio-web-finance-v1']) {
+      finState = Fin.loadState();
+      if ($('finChannel')) $('finChannel').value = finState.channel || '';
+      if ($('finItemsUr')) $('finItemsUr').value = finState.textUr;
+      if ($('finItemsEn')) $('finItemsEn').value = finState.textEn;
+      document.querySelectorAll('[data-fin-lang]').forEach(function (b) {
+        var on = b.getAttribute('data-fin-lang') === finState.lang;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-pressed', String(on));
+      });
+      finUpdateCount();
+      changed = true;
+    }
+    if (keys[KEY_TOPICS_STORAGE]) { renderKeyBoxes(); changed = true; }
+    if (!changed && !keys[LOOKS_KEY] && !keys[VIDEOS_KEY]) return;
+
+    syncAllControls();
+    renderBank();
+    renderTopicChips();
+    renderTopicList();
+    updateQuestionsRow();
+    renderDashboard();
+    renderVideos();
+    if (currentView === 'design') renderDesignStudio();
+    if (currentView === 'new' || currentView === 'design') renderLivePreview();
+
+    if (keepId && $(keepId) && keepValue != null && $(keepId).value !== keepValue) {
+      $(keepId).value = keepValue;
+      $(keepId).focus();
+    }
   }
 
   /* ---------- init ---------- */
@@ -2988,15 +3181,20 @@
       finSetProgress(0, 'Render cancel ho raha hai…');
     });
     [['ytCopyTitle', 'ytTitle', 'Title'], ['ytCopyDesc', 'ytDesc', 'Description'],
-     ['ytCopyTags', 'ytTags', 'Tags']].forEach(function (row) {
+     ['ytCopyTags', 'ytTags', 'Tags'],
+     ['finYtCopyTitle', 'finYtTitle', 'Title'],
+     ['finYtCopyDesc', 'finYtDesc', 'Description'],
+     ['finYtCopyTags', 'finYtTags', 'Tags']].forEach(function (row) {
       if ($(row[0])) $(row[0]).addEventListener('click', function () {
-        copyText($(row[1]).value, row[2]);
+        copyText($(row[1]).value, row[2], $(row[1]));
       });
     });
-    if ($('ytThumbBtn')) $('ytThumbBtn').addEventListener('click', function () {
-      var entry = lastYtEntry || videoHistory()[0];
-      if (!entry) { toast('Pehle video banayen, phir thumbnail milega.'); return; }
-      downloadThumbnail(entry);
+    ['ytThumbBtn', 'finYtThumbBtn'].forEach(function (id) {
+      if ($(id)) $(id).addEventListener('click', function () {
+        var entry = lastYtEntry || videoHistory()[0];
+        if (!entry) { toast('Pehle video banayen, phir thumbnail milega.', true); return; }
+        downloadThumbnail(entry);
+      });
     });
 
     $('topicRow').addEventListener('click', function () {
@@ -3004,6 +3202,7 @@
       var willShow = p.hidden;
       closePickers();
       p.hidden = !willShow;
+      syncPickerExpanded();
       if (willShow) renderTopicList();
     });
     $('questionsRow').addEventListener('click', function () {
@@ -3011,6 +3210,7 @@
       var willShow = p.hidden;
       closePickers();
       p.hidden = !willShow;
+      syncPickerExpanded();
       if (willShow) renderQuestionList();
     });
     $('templateRow').addEventListener('click', function () {
@@ -3018,6 +3218,7 @@
       var willShow = p.hidden;
       closePickers();
       p.hidden = !willShow;
+      syncPickerExpanded();
       if (willShow) renderTemplateList();
     });
 
@@ -3348,13 +3549,7 @@
     $('finCopyPayloadBtn').addEventListener('click', function () {
       var payload = $('finPayload').value;
       if (!payload) { toast('Nothing to copy yet — fill in the items first.'); return; }
-      var done = function () { toast('Payload copied — paste it into the workflow dispatch.'); };
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(payload).then(done, function () { toast('Copy failed — select the text manually.'); });
-      } else {
-        $('finPayload').select();
-        try { document.execCommand('copy'); done(); } catch (e) { toast('Copy failed — select the text manually.'); }
-      }
+      copyText(payload, 'Payload', $('finPayload'));
     });
     finUpdateCount();
 
@@ -3363,6 +3558,7 @@
     renderTemplateList();
     renderVideos();
     syncAllControls();
+    watchMultiTab();
     watchUnlock();
     showView('dashboard');
     var info = Render.getRenderInfo();

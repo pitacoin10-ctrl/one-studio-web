@@ -425,3 +425,5 @@ body.locked .lock-screen{display:grid}
 #pickWarning:empty{display:none}
 input[type=file]{width:100%;border:1.5px dashed var(--line);border-radius:11px;padding:10px;background:#fff;min-height:44px}
 @media (max-width:640px){.filter-row select{min-width:100px}.review-row{flex-direction:column}.review-row .acts{margin-left:0}}
+/* Chhote bug fix 2026-12-24: copy/thumbnail fail ka toast alag rang mein */
+.toast.error{background:#8f1d1d}

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="light" />
 <title>One Studio Web — Money Quiz Studio</title>
-<link rel="stylesheet" href="css/style.css?v=deepscan-20261224" />
+<link rel="stylesheet" href="css/style.css?v=smallfix-20261224" />
 </head>
 <body class="locked">
 <div class="lock-screen" id="lockScreen" role="dialog" aria-modal="true" aria-labelledby="lockTitle">
@@ -25,7 +25,7 @@
 <div class="app">
   <aside class="sidebar">
     <div class="brand"><div class="coin">$</div><div><b>MONEY QUIZ</b><span>One Studio Web</span></div></div>
-    <nav class="nav" id="sideNav">
+    <nav class="nav" id="sideNav" aria-label="Main">
       <button type="button" data-nav="dashboard" class="active">⌂ Dashboard</button>
       <button type="button" data-nav="new">＋ New Video</button>
       <button type="button" data-nav="bank">▤ Question Bank <span class="count" id="navBankCount">0</span></button>
@@ -56,7 +56,7 @@
         <div class="card">
           <h2>Quick start — new video</h2>
           <p class="hint">Topic chunein, video seedha New Video screen par tayyar milegi.</p>
-          <div class="chips" id="quickTopics"></div>
+          <div class="chips" id="quickTopics" role="group" aria-label="Quick start topics"></div>
         </div>
         <div class="card">
           <h2>Recent videos</h2>
@@ -76,7 +76,7 @@
             <p class="hint">Topic, sawalon ki tadaad aur pick ka tareeqa.</p>
             <div class="field">
               <p class="label">Topic</p>
-              <div class="chips" id="topicChips"></div>
+              <div class="chips" id="topicChips" role="group" aria-label="Topics"></div>
             </div>
             <div class="field">
               <label class="label" for="videoTopic">Video topic (title / intro)</label>
@@ -88,9 +88,9 @@
               <p class="hint">Shown on every screen of a Top 100 video.</p>
             </div>
             <div class="group">
-              <button class="row" type="button" id="topicRow"><span class="texts"><span class="name">Select topic</span><span class="value" id="topicValue">All topics</span></span><span class="chev">›</span></button>
-              <button class="row" type="button" id="questionsRow"><span class="texts"><span class="name">Select questions</span><span class="value" id="questionsValue">10 selected · 0 in bank</span></span><span class="chev">›</span></button>
-              <button class="row" type="button" id="templateRow"><span class="texts"><span class="name">Design Template</span><span class="value" id="templateValue">Template: Default</span></span><span class="chev">›</span></button>
+              <button class="row" type="button" id="topicRow" aria-expanded="false" aria-controls="topicPicker"><span class="texts"><span class="name">Select topic</span><span class="value" id="topicValue">All topics</span></span><span class="chev">›</span></button>
+              <button class="row" type="button" id="questionsRow" aria-expanded="false" aria-controls="questionsPicker"><span class="texts"><span class="name">Select questions</span><span class="value" id="questionsValue">10 selected · 0 in bank</span></span><span class="chev">›</span></button>
+              <button class="row" type="button" id="templateRow" aria-expanded="false" aria-controls="templatePicker"><span class="texts"><span class="name">Design Template</span><span class="value" id="templateValue">Template: Default</span></span><span class="chev">›</span></button>
             </div>
             <div class="picker" id="topicPicker" hidden><div class="picker-title">Topic</div><div class="picker-list" id="topicList"></div></div>
             <div class="picker" id="questionsPicker" hidden>
@@ -103,11 +103,11 @@
             <div class="picker" id="templatePicker" hidden><div class="picker-title">Design Template</div><div class="picker-list" id="templateList"></div></div>
             <div class="two">
               <div class="field"><p class="label">Questions</p>
-                <div class="seg" id="countSeg">
-                  <button type="button" data-count="10" class="active">10</button>
-                  <button type="button" data-count="20">20</button>
-                  <button type="button" data-count="100">100</button>
-                  <button type="button" data-count="custom">Custom</button>
+                <div class="seg" id="countSeg" role="group" aria-label="Number of questions">
+                  <button type="button" aria-pressed="true" data-count="10" class="active">10</button>
+                  <button type="button" aria-pressed="false" data-count="20">20</button>
+                  <button type="button" aria-pressed="false" data-count="100">100</button>
+                  <button type="button" aria-pressed="false" data-count="custom">Custom</button>
                 </div>
               </div>
               <div class="field"><p class="label">Format</p>
@@ -118,10 +118,10 @@
               </div>
             </div>
             <div class="field"><p class="label">Pick questions</p>
-              <div class="seg" id="pickSeg">
-                <button type="button" data-pick="auto" class="active">Auto · verified</button>
-                <button type="button" data-pick="manual">Manual</button>
-                <button type="button" data-pick="shuffle">Shuffle</button>
+              <div class="seg" id="pickSeg" role="group" aria-label="Pick questions">
+                <button type="button" aria-pressed="true" data-pick="auto" class="active">Auto · verified</button>
+                <button type="button" aria-pressed="false" data-pick="manual">Manual</button>
+                <button type="button" aria-pressed="false" data-pick="shuffle">Shuffle</button>
               </div>
               <p class="hint" id="pickHint">Auto: sirf verified sawal, unused pehle. Draft chahiye to neeche wala toggle on karein.</p>
               <label class="check-line"><input type="checkbox" id="includeDraft" /> Include draft questions (auto/shuffle)</label>
@@ -148,7 +148,7 @@
             <h2>2 · Think time &amp; timing</h2>
             <p class="hint">Options parhne ke baad jawab se pehle ka countdown — video bilkul yahi waqt legi.</p>
             <div class="field"><p class="label">Think time</p>
-              <div class="seg" id="thinkSeg">
+              <div class="seg" id="thinkSeg" role="group" aria-label="Think time">
                 <button type="button" data-think="3">3 sec</button>
                 <button type="button" data-think="5" class="active gold-on">5 sec</button>
                 <button type="button" data-think="10">10 sec</button>
@@ -190,7 +190,7 @@
           <div class="card render" id="renderBox" hidden>
             <h2>Making your video…</h2>
             <div class="render-status" id="renderStatus" aria-live="polite">Ready.</div>
-            <div class="progress"><div class="progress-bar" id="renderBar" style="width:0%"></div></div>
+            <div class="progress" id="renderProgress" role="progressbar" aria-label="Video render progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="progress-bar" id="renderBar" style="width:0%"></div></div>
             <video id="videoPreview" controls playsinline hidden></video>
             <div class="render-meta" id="renderMeta"></div>
             <div class="make-row">
@@ -229,12 +229,12 @@
     <!-- ============ Question Bank ============ -->
     <section class="view" id="view-bank">
       <div class="toolbar">
-        <div class="search"><input id="bankSearch" type="search" placeholder="Search questions…" autocomplete="off" /></div>
-        <div class="seg bank-filter" id="bankFilter">
-          <button type="button" data-filter="all" class="active">All</button>
-          <button type="button" data-filter="verified">Verified</button>
-          <button type="button" data-filter="draft">Draft</button>
-          <button type="button" data-filter="flagged">Flagged</button>
+        <div class="search"><input id="bankSearch" type="search" aria-label="Search questions" placeholder="Search questions…" autocomplete="off" /></div>
+        <div class="seg bank-filter" id="bankFilter" role="group" aria-label="Question status filter">
+          <button type="button" aria-pressed="true" data-filter="all" class="active">All</button>
+          <button type="button" aria-pressed="false" data-filter="verified">Verified</button>
+          <button type="button" aria-pressed="false" data-filter="draft">Draft</button>
+          <button type="button" aria-pressed="false" data-filter="flagged">Flagged</button>
         </div>
       </div>
       <div class="bank-topics" id="bankTopicChips" aria-label="Bank topics"></div>
@@ -264,7 +264,7 @@
         <button type="button" class="btn" id="bankCloudRefreshBtn">☁ Cloudflare se refresh</button>
       </div>
       <p class="muted" id="bankSummary">0 questions in the bank.</p>
-      <p class="muted" id="bankCloudStatus"></p>
+      <p class="muted" id="bankCloudStatus" aria-live="polite"></p>
       <p class="hint">CSV header: certificate,domain,objective,question,option_a,option_b,option_c,option_d,correct,explanation,source,formulanames,formulanamesur,notes,classLevel,subject,chapter</p>
 
       <div class="card" id="addQuestionCard" hidden>
@@ -316,7 +316,7 @@
     <!-- ============ Review Queue ============ -->
     <section class="view" id="view-review">
       <div class="sync-note"><span class="sync-ico">✓</span><div><b>Review Queue</b><br/>
-        Draft aur flagged sawal yahan aate hain. <b>Keep</b> = verified, video mein chalega.
+        Draft aur flagged sawal yahan aate hain. <b>Edit</b> se sawal theek karein, AI ki tajweez ho to <b>Apply suggested</b> se sahi jawab badlein. <b>Keep</b> = verified, video mein chalega.
         <b>Reject</b> = flagged, auto-pick se bahir rahega — sawal delete nahi hota.</div></div>
       <div class="toolbar">
         <button type="button" class="btn primary" id="reviewCheckAllBtn">AI check all shown</button>
@@ -362,13 +362,13 @@
 
         <div class="card design-controls">
           <div class="design-tabs" role="tablist" aria-label="Design Studio">
-            <button type="button" role="tab" data-design-tab="template" class="active" aria-selected="true">Template</button>
-            <button type="button" role="tab" data-design-tab="colour" aria-selected="false">Colour</button>
-            <button type="button" role="tab" data-design-tab="style" aria-selected="false">Style</button>
-            <button type="button" role="tab" data-design-tab="saved" aria-selected="false">Saved</button>
+            <button type="button" role="tab" id="designTab-template" data-design-tab="template" aria-controls="designPanel-template" class="active" aria-selected="true">Template</button>
+            <button type="button" role="tab" id="designTab-colour" data-design-tab="colour" aria-controls="designPanel-colour" aria-selected="false">Colour</button>
+            <button type="button" role="tab" id="designTab-style" data-design-tab="style" aria-controls="designPanel-style" aria-selected="false">Style</button>
+            <button type="button" role="tab" id="designTab-saved" data-design-tab="saved" aria-controls="designPanel-saved" aria-selected="false">Saved</button>
           </div>
 
-          <div class="design-panel active" id="designPanel-template">
+          <div class="design-panel active" id="designPanel-template" role="tabpanel" aria-labelledby="designTab-template">
             <div class="design-cats" id="designCatChips" aria-label="Template categories"></div>
             <div class="template-grid" id="templateGrid"></div>
             <div class="design-pager">
@@ -379,7 +379,7 @@
             </div>
           </div>
 
-          <div class="design-panel" id="designPanel-colour">
+          <div class="design-panel" id="designPanel-colour" role="tabpanel" aria-labelledby="designTab-colour">
             <div class="swatches" id="swatches"></div>
             <div class="custom-colour">
               <div class="t"><b>Apna colour</b><span>Picker se koi bhi background colour chunein</span></div>
@@ -388,19 +388,19 @@
             <p class="hint">Colour badalne se sirf oopar wala aik preview badalta hai — saari templates dobara nahi banti, is liye hang nahi hota. “Template” wala pehla gol daira template ka apna asal colour wapas la deta hai.</p>
           </div>
 
-          <div class="design-panel" id="designPanel-style">
+          <div class="design-panel" id="designPanel-style" role="tabpanel" aria-labelledby="designTab-style">
             <p class="label">Option style</p>
-            <div class="chips" id="optStyleChips"></div>
+            <div class="chips" id="optStyleChips" role="group" aria-label="Option style"></div>
             <p class="label design-style-label">Timer</p>
-            <div class="chips" id="timerStyleChips"></div>
+            <div class="chips" id="timerStyleChips" role="group" aria-label="Timer style"></div>
             <p class="label design-style-label">Think time</p>
-            <div class="chips" id="designThinkChips"></div>
+            <div class="chips" id="designThinkChips" role="group" aria-label="Think time"></div>
             <p class="hint" style="margin-top:10px">Money Quiz jaise fixed-look templates mein option style template ka apna rehta hai. Sahi jawab hamesha green hota hai.</p>
           </div>
 
-          <div class="design-panel" id="designPanel-saved">
+          <div class="design-panel" id="designPanel-saved" role="tabpanel" aria-labelledby="designTab-saved">
             <div class="saved-looks" id="savedLooks"></div>
-            <div class="make-row design-save-row"><input id="lookName" type="text" maxlength="28" placeholder="Is look ka naam likhein…" />
+            <div class="make-row design-save-row"><input id="lookName" type="text" aria-label="Saved look name" maxlength="28" placeholder="Is look ka naam likhein…" />
             <button type="button" class="btn primary" id="saveLookBtn">Save look</button></div>
             <p class="hint">Saved looks zyada se zyada 12 rakhe jate hain.</p>
           </div>
@@ -444,17 +444,31 @@
         </div>
         <div class="render" id="finRenderBox" hidden>
           <div class="render-status" id="finRenderStatus" aria-live="polite">Ready.</div>
-          <div class="progress"><div class="progress-bar" id="finRenderBar" style="width:0%"></div></div>
+          <div class="progress" id="finRenderProgress" role="progressbar" aria-label="Finance video render progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="progress-bar" id="finRenderBar" style="width:0%"></div></div>
           <video id="finVideoPreview" controls playsinline hidden></video>
           <div class="render-meta" id="finRenderMeta"></div>
           <div class="make-row"><a class="btn navy" id="finDownloadBtn" hidden download="finance-video.webm">Download video</a>
           <button class="btn danger" type="button" id="finCancelBtn" hidden>Cancel render</button></div>
           <img id="finLightPreview" class="light-preview-img" alt="Finance light preview" hidden />
         </div>
+        <div class="yt-pack" id="finYtPack" hidden>
+          <h3>YouTube pack</h3>
+          <p class="hint">Finance video ka title/description/tags copy karein, thumbnail download karein, phir YouTube upload page khol kar video khud upload karein — auto-upload nahi hota.</p>
+          <div class="field"><label class="label" for="finYtTitle">Title</label><input id="finYtTitle" type="text" /></div>
+          <div class="field"><label class="label" for="finYtDesc">Description</label><textarea id="finYtDesc" rows="5"></textarea></div>
+          <div class="field"><label class="label" for="finYtTags">Tags</label><input id="finYtTags" type="text" /></div>
+          <div class="make-row">
+            <button class="btn small" type="button" id="finYtCopyTitle">Copy title</button>
+            <button class="btn small" type="button" id="finYtCopyDesc">Copy description</button>
+            <button class="btn small" type="button" id="finYtCopyTags">Copy tags</button>
+            <button class="btn small" type="button" id="finYtThumbBtn">Thumbnail PNG 1280×720</button>
+            <a class="btn small navy" id="finYtUploadLink" target="_blank" rel="noopener" href="https://www.youtube.com/upload">Open YouTube upload</a>
+          </div>
+        </div>
         <div class="fin-actions">
           <h3>Voiced render (GitHub Actions)</h3>
           <p class="hint">The key lives ONLY as a GitHub Actions secret (<code>GEMINI_API_KEY</code>) — never in the browser.</p>
-          <textarea class="fin-textarea" id="finPayload" rows="4" readonly placeholder="Fill in the items above, then the dispatch payload appears here."></textarea>
+          <textarea class="fin-textarea" id="finPayload" aria-label="GitHub Actions dispatch payload" rows="4" readonly placeholder="Fill in the items above, then the dispatch payload appears here."></textarea>
           <div class="make-row">
             <button type="button" class="btn" id="finCopyPayloadBtn">Copy payload</button>
             <a class="btn" id="finWorkflowLink" target="_blank" rel="noopener" href="https://github.com/pitacoin10-ctrl/one-studio-web/actions/workflows/voiced-render.yml">Open workflow (dispatch)</a>
@@ -489,7 +503,7 @@
           <h2>Video defaults</h2>
           <p class="hint">Think time New Video se synced hai — jo yahan chunein ge wahi video legi.</p>
           <div class="field"><p class="label">Think time (seconds)</p>
-            <div class="seg" id="thinkSeg2">
+            <div class="seg" id="thinkSeg2" role="group" aria-label="Think time">
               <button type="button" data-think="3">3 sec</button>
               <button type="button" data-think="5" class="active gold-on">5 sec</button>
               <button type="button" data-think="10">10 sec</button>
@@ -531,26 +545,26 @@
         <div id="keyBoxes"></div>
         <h3 class="keys-heading">Add topic key box</h3>
         <div class="key-add-row">
-          <input id="newTopicKeyName" type="text" autocomplete="off" placeholder="New topic name — e.g. Chemistry, Citizenship" />
+          <input id="newTopicKeyName" type="text" aria-label="New topic key box name" autocomplete="off" placeholder="New topic name — e.g. Chemistry, Citizenship" />
           <button type="button" class="btn" id="addTopicKeyBtn">+ Add box</button>
         </div>
         <div class="voice-check-result" id="keyBoxesResult" aria-live="polite"></div>
       </div>
     </section>
 
-    <footer class="foot">One Studio Web · Money Quiz Studio · version deepscan-20261224 · English UI (Urdu quiz labels kept where the bank has them)</footer>
+    <footer class="foot">One Studio Web · Money Quiz Studio · version smallfix-20261224 · English UI (Urdu quiz labels kept where the bank has them)</footer>
   </main>
 </div>
 
-<nav class="bottom-nav" id="bottomNav">
+<nav class="bottom-nav" id="bottomNav" aria-label="Main">
   <button type="button" data-nav="dashboard" class="active"><span>⌂</span>Home</button>
   <button type="button" data-nav="bank"><span>▤</span>Bank</button>
   <button type="button" data-nav="new" class="fab"><span>＋</span>New</button>
   <button type="button" data-nav="videos"><span>▶</span>Videos</button>
-  <button type="button" id="moreBtn"><span>☰</span>More</button>
+  <button type="button" id="moreBtn" aria-expanded="false" aria-controls="moreSheet" aria-haspopup="true"><span>☰</span>More</button>
 </nav>
 <div class="sheet-backdrop" id="sheetBackdrop" hidden></div>
-<div class="more-sheet" id="moreSheet" hidden>
+<div class="more-sheet" id="moreSheet" hidden role="dialog" aria-label="More screens">
   <button type="button" data-nav="review">✓ Review Queue <span class="count" id="sheetReviewCount">0</span></button>
   <button type="button" data-nav="design">🎨 Design Studio</button>
   <button type="button" data-nav="finance">123 Finance</button>
@@ -558,12 +572,12 @@
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="js/narration.js?v=deepscan-20261224"></script>
-<script src="js/gemini.js?v=deepscan-20261224"></script>
-<script src="js/bank.js?v=deepscan-20261224"></script>
-<script src="js/finance.js?v=deepscan-20261224"></script>
-<script src="js/render.js?v=deepscan-20261224"></script>
-<script src="js/app.js?v=deepscan-20261224"></script>
-<script src="js/lock.js?v=deepscan-20261224"></script>
+<script src="js/narration.js?v=smallfix-20261224"></script>
+<script src="js/gemini.js?v=smallfix-20261224"></script>
+<script src="js/bank.js?v=smallfix-20261224"></script>
+<script src="js/finance.js?v=smallfix-20261224"></script>
+<script src="js/render.js?v=smallfix-20261224"></script>
+<script src="js/app.js?v=smallfix-20261224"></script>
+<script src="js/lock.js?v=smallfix-20261224"></script>
 </body>
 </html>
