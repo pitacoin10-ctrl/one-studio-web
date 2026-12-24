@@ -25,6 +25,7 @@
     speakNumber: true,
     speakOptions: true,
     thinkTime: 5,
+    questionsPerRequest: 5,
     pickMode: 'auto',
     aspect: '9:16',
     includeDraft: false,
@@ -47,6 +48,14 @@
   function normalizeThinkTime(value) {
     var n = parseInt(value, 10);
     return (n === 3 || n === 5 || n === 10) ? n : 5;
+  }
+  // Owner order 2026-12-24: questions per Gemini request ka option.
+  // 1/2/3/5 proven batch route hai; 10 "try" hai — 10 sawal ek
+  // request mein bhejne ki koshish, fail/lamba ho to khud 5+5
+  // fallback (awaz khamosh nahi hogi). Default 5 hi rehta hai.
+  function normalizeQuestionsPerRequest(value) {
+    var n = parseInt(value, 10);
+    return [1, 2, 3, 5, 10].indexOf(n) >= 0 ? n : 5;
   }
 
   /* ---------- Professional mock v5 shell (applied 2026-12-24) ----------
@@ -499,7 +508,10 @@
       timerStyle: ui.design.timerStyle || ''
     };
   }
-  function voiceRequestsFor(count) { return Math.max(1, Math.ceil(count / 5)); }
+  function voiceRequestsFor(count, per) {
+    var qpr = normalizeQuestionsPerRequest(per == null ? ui.questionsPerRequest : per);
+    return Math.max(1, Math.ceil((Number(count) || 0) / qpr));
+  }
 
   /* ---------- Gemini key boxes: Urdu / English / topics ----------
      Owner order 2026-12-24: separate key per language and per topic.
@@ -754,6 +766,7 @@
 
   function normalizeUI() {
     ui.thinkTime = normalizeThinkTime(ui.thinkTime);
+    ui.questionsPerRequest = normalizeQuestionsPerRequest(ui.questionsPerRequest);
     ui.format = ui.format === 'classic' ? 'classic' : 'fast';
     ui.aspect = ui.aspect === '16:9' ? '16:9' : '9:16';
     ui.finAspect = ui.finAspect === '16:9' ? '16:9' : '9:16';
@@ -1299,9 +1312,13 @@
     if (warn) warn.textContent = pickProblem();
     var batch = $('batchBox');
     if (batch) {
-      batch.innerHTML = 'Awaz: <b>' + picked.length + ' sawal = ' + voiceRequestsFor(picked.length) +
-        ' Gemini request' + (voiceRequestsFor(picked.length) === 1 ? '' : 's') +
-        '</b> (5 sawal = 1 request, intro/outro shamil)';
+      batch.innerHTML = 'Awaz: <b>' + picked.length + ' sawal = takreeban ' +
+        voiceRequestsFor(picked.length) + ' Gemini request' +
+        (voiceRequestsFor(picked.length) === 1 ? '' : 's') + '</b> (' +
+        ui.questionsPerRequest + ' sawal = 1 request, intro/outro shamil' +
+        (ui.questionsPerRequest === 10
+          ? '; 10 try fail/lamba ho to 5+5 fallback, requests zyada lag sakti hain'
+          : '; boht lambay sawal par request zyada lag sakti hai') + ')';
     }
     renderLivePreview();
   }
@@ -1806,6 +1823,7 @@
       channelName: ui.channelName || '',
       tagline: ui.tagline || '',
       thinkTime: ui.thinkTime,
+      questionsPerRequest: ui.questionsPerRequest,
       aspect: ui.aspect,
       format: ui.format,
       template: ui.template,
@@ -1901,7 +1919,8 @@
       var meta = set.meta || {};
       var missing = set.keys.filter(function (k) { return !bankKeys[k]; }).length;
       var bits = [set.keys.length + ' sawal',
-        voiceRequestsFor(set.keys.length) + ' requests'];
+        voiceRequestsFor(set.keys.length, meta.questionsPerRequest) + ' requests',
+        normalizeQuestionsPerRequest(meta.questionsPerRequest) + ' sawal/request'];
       if (meta.classLevel) bits.push('Class ' + meta.classLevel);
       if (meta.subject) bits.push(meta.subject);
       else if (meta.topic) bits.push(meta.topic);
@@ -1967,6 +1986,9 @@
     if (meta.channelName) ui.channelName = meta.channelName;
     if (meta.tagline != null) ui.tagline = meta.tagline;
     if (meta.thinkTime) ui.thinkTime = normalizeThinkTime(meta.thinkTime);
+    if (meta.questionsPerRequest) {
+      ui.questionsPerRequest = normalizeQuestionsPerRequest(meta.questionsPerRequest);
+    }
     if (meta.aspect === '9:16' || meta.aspect === '16:9') ui.aspect = meta.aspect;
     if (meta.format) ui.format = meta.format;
     if (meta.template) ui.template = meta.template;
@@ -2218,6 +2240,9 @@
     if (v.format) ui.format = v.format;
     ui.aspect = aspectOverride || v.aspect || ui.aspect;
     if (v.thinkTime) ui.thinkTime = normalizeThinkTime(v.thinkTime);
+    if (v.questionsPerRequest) {
+      ui.questionsPerRequest = normalizeQuestionsPerRequest(v.questionsPerRequest);
+    }
     if (v.channelName) ui.channelName = v.channelName;
     if (typeof v.tagline === 'string') ui.tagline = v.tagline;
     if (v.lang) ui.lang = v.lang;
@@ -2504,7 +2529,36 @@
     });
     if ($('thinkTime')) $('thinkTime').value = ui.thinkTime;
   }
+  function syncQprSegs() {
+    document.querySelectorAll('#qprSeg button, #qprSeg2 button').forEach(function (b) {
+      var on = parseInt(b.getAttribute('data-qpr'), 10) === ui.questionsPerRequest;
+      b.classList.toggle('active', on);
+      b.classList.toggle('gold-on', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+    if ($('voiceBadge')) {
+      $('voiceBadge').textContent = 'Voice: ' + ui.questionsPerRequest +
+        ' sawal = 1 request' + (ui.questionsPerRequest === 10 ? ' (try)' : '');
+    }
+    if ($('qprHint')) {
+      $('qprHint').textContent = ui.questionsPerRequest === 10
+        ? '10 try: 10 sawal ek Gemini request mein bhejne ki koshish hogi. Lambay sawal ya fail par khud 5+5 fallback chalega — awaz khamosh nahi hogi, lekin requests zyada lag sakti hain.'
+        : ui.questionsPerRequest + ' sawal = 1 Gemini request. 5 mehfooz hai; 10 try mein 10 sawal ek request mein bhejne ki koshish hoti hai.';
+    }
+  }
   function syncCountSeg() {
+    document.querySelectorAll('#qprSeg button, #qprSeg2 button').forEach(function (b) {
+      b.addEventListener('click', function () {
+        ui.questionsPerRequest = normalizeQuestionsPerRequest(b.getAttribute('data-qpr'));
+        saveUI(); syncQprSegs(); updateQuestionsRow(); updateSelectionTray();
+        if (currentView === 'dashboard') renderDashboard();
+        if (currentView === 'sets') renderSets();
+        toast(ui.questionsPerRequest === 10
+          ? 'Questions per request: 10 try — fail/lamba ho to 5+5 fallback chalega.'
+          : 'Questions per request: ' + ui.questionsPerRequest +
+            ' sawal = 1 Gemini request.');
+      });
+    });
     document.querySelectorAll('#countSeg button').forEach(function (b) {
       var v = b.getAttribute('data-count');
       var on = v !== 'custom' && parseInt(v, 10) === ui.count;
@@ -2537,7 +2591,7 @@
   }
   function syncAllControls() {
     normalizeUI();
-    syncThinkSegs(); syncCountSeg(); syncPickSeg(); syncSwitches();
+    syncThinkSegs(); syncQprSegs(); syncCountSeg(); syncPickSeg(); syncSwitches();
     document.querySelectorAll('[data-format]').forEach(function (b) {
       var on = b.getAttribute('data-format') === ui.format;
       b.classList.toggle('active', on);
@@ -2801,15 +2855,14 @@
     return { speakNumber: ui.speakNumber, speakOptions: ui.speakOptions, speakLetter: ui.speakLetter, lang: ui.lang };
   }
 
-  // Synthesize app-style voice in batches of 5 questions per ONE
-  // Gemini request (owner order 2026-12-23 — daily quota is about 20
-  // requests, so 10 questions must cost 2 requests, not 32). Each
-  // batch carries intro/outro when it is the first/last batch, and
-  // every question keeps its three app clips (question / options /
-  // answer) as separate turns split back on the long pauses.
-  // A batch whose text is unusually long is shrunk below 5 questions
-  // rather than risking a truncated generation. There is deliberately
-  // NO per-clip fallback: that would spend the quota this saves.
+  // Synthesize app-style voice in batches of ui.questionsPerRequest
+  // questions per ONE Gemini request (owner orders 2026-12-23/24 —
+  // daily quota is about 20 requests, so batching saves quota).
+  // 1/2/3/5: har sawal ke teen clips (question / options / answer)
+  // alag turns hain, long pauses par wapas kat-te hain. 10 try:
+  // har sawal ek combined segment hai (neeche dekhein), fail par
+  // proven 5+5 fallback hai. Lambay text wala batch chhota ho
+  // jata hai taake generation adhoori na aaye.
   function introText(questions, topic) {
     var channel = (ui.channelName || '').trim() || 'Money Quiz';
     if (ui.lang === 'ur') {
@@ -2837,18 +2890,42 @@
     return 'CREDIT SCORE \u2022 DEBT \u2022 BUDGETING';
   }
 
-  var VOICE_BATCH_QUESTIONS = 5;
-  var VOICE_BATCH_MAX_CHARS = 2100;
+  var VOICE_BATCH_MAX_CHARS = 2100; // 5 sawal wali proven hadd
+
+  function questionParts(questions, qi) {
+    var settings = Object.assign({ index: qi }, narrationSettings());
+    var parts = [{ kind: 'question', qi: qi, text: N.buildQuestionLine(questions[qi], settings) }];
+    var options = N.buildOptionsLine(questions[qi], settings);
+    if (options) parts.push({ kind: 'options', qi: qi, text: options });
+    parts.push({ kind: 'answer', qi: qi, text: N.buildAnswerLine(questions[qi], settings) });
+    return parts;
+  }
 
   function batchSegments(questions, topic, start, end) {
     var segments = [];
     if (start === 0) segments.push({ kind: 'intro', qi: -1, text: introText(questions, topic) });
     for (var qi = start; qi < end; qi++) {
-      var settings = Object.assign({ index: qi }, narrationSettings());
-      segments.push({ kind: 'question', qi: qi, text: N.buildQuestionLine(questions[qi], settings) });
-      var options = N.buildOptionsLine(questions[qi], settings);
-      if (options) segments.push({ kind: 'options', qi: qi, text: options });
-      segments.push({ kind: 'answer', qi: qi, text: N.buildAnswerLine(questions[qi], settings) });
+      questionParts(questions, qi).forEach(function (part) { segments.push(part); });
+    }
+    if (end === questions.length) segments.push({ kind: 'outro', qi: -1, text: outroText() });
+    return segments;
+  }
+
+  // 10 try: har sawal EK segment (question <long pause> options
+  // <long pause> answer), taake 10 sawal + intro/outro worker ki
+  // 16-segment hadd ke andar ek hi request mein jayein. Wapas aayi
+  // awaz pehle sawal-wise, phir har sawal ke andar unhi long
+  // pauses par kaati jati hai. Cut saaf na mile to guess nahi —
+  // poora group proven 5+5 route se dobara banta hai.
+  function combinedSegments(questions, topic, start, end) {
+    var segments = [];
+    if (start === 0) segments.push({ kind: 'intro', qi: -1, text: introText(questions, topic) });
+    for (var qi = start; qi < end; qi++) {
+      var parts = questionParts(questions, qi);
+      segments.push({
+        kind: 'combined', qi: qi, parts: parts,
+        text: parts.map(function (part) { return part.text; }).join(' <long pause> ')
+      });
     }
     if (end === questions.length) segments.push({ kind: 'outro', qi: -1, text: outroText() });
     return segments;
@@ -2869,57 +2946,135 @@
         errors: [], silentSegments: []
       });
     }
-    var groups = [];
-    var start = 0;
-    while (start < questions.length) {
-      var end = Math.min(start + VOICE_BATCH_QUESTIONS, questions.length);
-      var segments = batchSegments(questions, topic, start, end);
-      var chars = segments.reduce(function (sum, seg) { return sum + seg.text.length; }, 0);
-      while (chars > VOICE_BATCH_MAX_CHARS && end - start > 1) {
-        end--;
-        segments = batchSegments(questions, topic, start, end);
-        chars = segments.reduce(function (sum, seg) { return sum + seg.text.length; }, 0);
-      }
-      groups.push({ start: start, end: end, segments: segments });
-      start = end;
+    var perRequest = normalizeQuestionsPerRequest(ui.questionsPerRequest);
+
+    function segmentsChars(segments) {
+      return segments.reduce(function (sum, seg) { return sum + seg.text.length; }, 0);
     }
-    var chain = Promise.resolve();
-    groups.forEach(function (group) {
-      chain = chain.then(function () {
-        if (currentCancelFlag && currentCancelFlag.cancelled) {
-          throw new Error('Render cancel ho gaya — voice requests rok di gayin.');
+    function planGroups() {
+      var groups = [];
+      var start = 0;
+      while (start < questions.length) {
+        var end = Math.min(start + perRequest, questions.length);
+        var combined = perRequest > 5;
+        var segments = combined
+          ? combinedSegments(questions, topic, start, end)
+          : batchSegments(questions, topic, start, end);
+        // 10 try: worker hadd 4200 chars / segment 1200 — safety
+        // margin ke sath group chhota kar lo, warna planner khud
+        // do requests bana dega aur "10 = 1" jhoota ho jayega.
+        var maxChars = combined ? 4000
+          : Math.max(900, Math.min(VOICE_BATCH_MAX_CHARS, perRequest * 420));
+        while (end - start > 1 &&
+            (segmentsChars(segments) > maxChars ||
+             (combined && segments.some(function (seg) { return seg.text.length > 1150; })))) {
+          end--;
+          segments = combined
+            ? combinedSegments(questions, topic, start, end)
+            : batchSegments(questions, topic, start, end);
         }
-        if (onStep) onStep(group.start, questions.length,
-          'Making voice for questions ' + (group.start + 1) + '–' + group.end +
-          ' of ' + questions.length + ' (1 Gemini request)…');
-        group.segments.forEach(function (seg) {
-          var problems = N.validateSpoken(seg.text);
-          if (problems.length) console.warn('NarrationGuard:', problems.join('; '), '—', seg.text);
-        });
-        return Gemini.synthesizeBatchSegments(
-          group.segments.map(function (seg) { return seg.text; }), audioCtx,
-          voiceSlotFor(topic, questions))
-          .then(function (clips) {
-            requestCount += clips.requestCount || 1;
-            (clips.errors || []).forEach(function (e) { voiceErrors.push(e); });
-            (clips.silentSegments || []).forEach(function (segIdx) {
-              var seg = group.segments[segIdx];
-              silentSegments.push(seg ? (seg.kind + ' Q' + (seg.qi + 1)) : segIdx);
-            });
-            clips.forEach(function (clip, i) {
-              var seg = group.segments[i];
-              if (seg.kind === 'intro') intro = clip;
-              else if (seg.kind === 'outro') outro = clip;
-              else perQuestion[seg.qi][seg.kind] = clip;
-            });
-          })
-          .catch(function (err) {
-            requestCount += err.attempts || 1;
-            voiceErrors.push(err);
-            console.warn('Voice batch failed for questions ' +
-              (group.start + 1) + '–' + group.end + ':', err);
+        if (combined && segments.some(function (seg) { return seg.text.length > 1150; })) {
+          // Ek hi sawal itna lamba hai ke combined segment hadd se
+          // bahir hai — is group ko proven alag-alag route do.
+          combined = false;
+          segments = batchSegments(questions, topic, start, end);
+        }
+        groups.push({ start: start, end: end, segments: segments, combined: combined });
+        start = end;
+      }
+      return groups;
+    }
+
+    function assignClips(group, clips) {
+      clips.forEach(function (clip, i) {
+        var seg = group.segments[i];
+        if (!seg) return;
+        if (seg.kind === 'intro') intro = clip;
+        else if (seg.kind === 'outro') outro = clip;
+        else if (seg.kind === 'combined') {
+          var partClips = Gemini.splitBatchBuffer(
+            clip, seg.parts.map(function (part) { return part.text; }), audioCtx);
+          seg.parts.forEach(function (part, pi) {
+            perQuestion[part.qi][part.kind] = partClips[pi];
           });
+        } else perQuestion[seg.qi][seg.kind] = clip;
       });
+    }
+
+    function isQuotaFailure(err) {
+      if (!err) return false;
+      if (err.status === 429 || err.upstreamStatus === 429) return true;
+      return /quota|rate.?limit|resource.?exhausted|too many requests/i
+        .test(String(err.message || ''));
+    }
+
+    function runGroup(group, allowFallback) {
+      if (currentCancelFlag && currentCancelFlag.cancelled) {
+        throw new Error('Render cancel ho gaya — voice requests rok di gayin.');
+      }
+      if (onStep) onStep(group.start, questions.length,
+        'Making voice for questions ' + (group.start + 1) + '–' + group.end +
+        ' of ' + questions.length + ' (1 Gemini request' +
+        (group.combined ? ', 10 try' : '') + ')…');
+      group.segments.forEach(function (seg) {
+        var problems = N.validateSpoken(seg.text.replace(/<long pause>/g, ' '));
+        if (problems.length) console.warn('NarrationGuard:', problems.join('; '), '—', seg.text);
+      });
+      return Gemini.synthesizeBatchSegments(
+        group.segments.map(function (seg) { return seg.text; }), audioCtx,
+        voiceSlotFor(topic, questions))
+        .then(function (clips) {
+          requestCount += clips.requestCount || 1;
+          if (group.combined &&
+              ((clips.errors && clips.errors.length) ||
+               (clips.silentSegments && clips.silentSegments.length))) {
+            var err = (clips.errors && clips.errors[0]) ||
+              new Error('10-per-request batch adhoora aaya.');
+            err._qprAttempts = 0; // requestCount oopar jud chuka hai
+            throw err;
+          }
+          (clips.errors || []).forEach(function (e) { voiceErrors.push(e); });
+          (clips.silentSegments || []).forEach(function (segIdx) {
+            var seg = group.segments[segIdx];
+            silentSegments.push(seg ? (seg.kind + ' Q' + (seg.qi + 1)) : segIdx);
+          });
+          try { assignClips(group, clips); }
+          catch (splitErr) { splitErr._qprAttempts = 0; throw splitErr; }
+        })
+        .catch(function (err) {
+          if (err && err._qprAttempts == null) requestCount += err.attempts || 1;
+          if (group.combined && allowFallback && !isQuotaFailure(err) &&
+              !(currentCancelFlag && currentCancelFlag.cancelled)) {
+            // 10 try fail (split saaf nahi / batch fail): awaz
+            // khamosh chhorne ke bajaye proven 5+5 route. Quota
+            // fail par fallback nahi — wohi jawab phir milega.
+            console.warn('10-per-request try failed for questions ' +
+              (group.start + 1) + '–' + group.end + ', 5+5 fallback:', err);
+            if (onStep) onStep(group.start, questions.length,
+              '10 sawal ek request mein saaf nahi bane — 5+5 se dobara bana raha hoon…');
+            var chain = Promise.resolve();
+            for (var s = group.start; s < group.end; s += 5) {
+              (function (subStart) {
+                var subEnd = Math.min(subStart + 5, group.end);
+                chain = chain.then(function () {
+                  return runGroup({
+                    start: subStart, end: subEnd, combined: false,
+                    segments: batchSegments(questions, topic, subStart, subEnd)
+                  }, false);
+                });
+              })(s);
+            }
+            return chain;
+          }
+          voiceErrors.push(err);
+          console.warn('Voice batch failed for questions ' +
+            (group.start + 1) + '–' + group.end + ':', err);
+        });
+    }
+
+    var chain = Promise.resolve();
+    planGroups().forEach(function (group) {
+      chain = chain.then(function () { return runGroup(group, true); });
     });
     return chain.then(function () {
       return {
@@ -2947,7 +3102,7 @@
     dl.hidden = false;
     var mb = (result.blob.size / 1048576).toFixed(2);
     var voiceNote = Gemini.hasVoice()
-      ? 'voice: Gemini TTS (' + (voiceRequests || 0) + ' request' + (voiceRequests === 1 ? '' : 's') + ', up to 5 questions per request)'
+      ? 'voice: Gemini TTS (' + (voiceRequests || 0) + ' request' + (voiceRequests === 1 ? '' : 's') + ', up to ' + ui.questionsPerRequest + ' questions per request)'
       : 'voice: silent (no password set)';
     var diagLine = 'Recorder: ' + (result.recorderMimeType || result.mimeType) +
       ' · ' + (result.chunks || 0) + ' chunks' +
@@ -2974,6 +3129,7 @@
       template: ui.template,
       design: JSON.parse(JSON.stringify(ui.design)),
       format: ui.format, aspect: ui.aspect, thinkTime: ui.thinkTime,
+      questionsPerRequest: ui.questionsPerRequest,
       pickMode: ui.pickMode, includeDraft: ui.includeDraft, alpMode: ui.alpMode,
       classLevel: ui.classLevel, subject: ui.subject, chapter: ui.chapter,
       channelName: ui.channelName, tagline: ui.tagline, lang: ui.lang,
@@ -3194,6 +3350,7 @@
       : { slot: 'personal-finance', fallbackSlot: 'english' };
     return Gemini.financeVoiceBatch(items, lang, Object.assign({}, finSlot, {
       audioCtx: audioCtx,
+      itemsPerRequest: ui.questionsPerRequest,
       speechFor: function (item, i) {
         return {
           question: Fin.questionSpeech(item, lang, i),

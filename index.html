@@ -46,7 +46,7 @@
     <div class="topbar">
       <div><h1 id="pageTitle">Dashboard</h1><div class="sub" id="pageSub">Money Quiz — Real Estate &amp; Insurance practice questions</div></div>
       <div class="spacer"></div>
-      <span class="pill-badge gold" id="voiceBadge">Voice: batch 5 = 1 request</span>
+      <span class="pill-badge gold" id="voiceBadge">Voice: 5 sawal = 1 request</span>
       <button type="button" class="btn small" id="lockBtn">🔒 Lock</button>
     </div>
 
@@ -174,7 +174,16 @@
 
           <div class="card">
             <h2>3 · Voice</h2>
-            <p class="hint">Batch awaz: 5 sawal = 1 Gemini request, 10 sawal = 2 requests.</p>
+            <div class="field"><p class="label">Questions per request</p>
+              <div class="seg" id="qprSeg" role="group" aria-label="Questions per request">
+                <button type="button" data-qpr="1">1</button>
+                <button type="button" data-qpr="2">2</button>
+                <button type="button" data-qpr="3">3</button>
+                <button type="button" data-qpr="5" class="active gold-on">5</button>
+                <button type="button" data-qpr="10">10 try</button>
+              </div>
+              <p class="hint" id="qprHint">5 sawal = 1 Gemini request. 10 try mein 10 sawal ek request mein bhejne ki koshish hogi; lambay sawal ya fail par khud 5+5 ho jayega.</p>
+            </div>
             <div class="batch-box" id="batchBox"></div>
             <div class="make-row">
               <button class="btn" type="button" id="voiceCheckBtn">▶&nbsp; Test voice</button>
@@ -587,6 +596,16 @@
               <option value="3">3 seconds</option><option value="5" selected>5 seconds</option><option value="10">10 seconds</option>
             </select>
           </div>
+          <div class="field"><p class="label">Questions per request</p>
+            <div class="seg" id="qprSeg2" role="group" aria-label="Questions per request">
+              <button type="button" data-qpr="1">1</button>
+              <button type="button" data-qpr="2">2</button>
+              <button type="button" data-qpr="3">3</button>
+              <button type="button" data-qpr="5" class="active gold-on">5</button>
+              <button type="button" data-qpr="10">10 try</button>
+            </div>
+            <p class="hint">New Video wale pick se synced hai. 5 mehfooz hai; 10 try fail ho to awaz 5+5 se banegi, khamosh nahi hogi.</p>
+          </div>
           <div class="toggle-row"><div class="t"><b>Speak the letter with the answer</b><span>A / B / C / D</span></div>
             <button class="switch" type="button" role="switch" aria-checked="true" id="sw2SpeakLetter" aria-label="Speak the letter with the answer"></button></div>
           <div class="toggle-row"><div class="t"><b>Speak the question number</b><span>Sawal se pehle</span></div>
@@ -627,7 +646,7 @@
       </div>
     </section>
 
-    <footer class="foot">One Studio Web · Money Quiz Studio · version mcqbank-20261224 · English UI (Urdu quiz labels kept where the bank has them)</footer>
+    <footer class="foot">One Studio Web · Money Quiz Studio · version qpr-20261224 · English UI (Urdu quiz labels kept where the bank has them)</footer>
   </main>
 </div>
 
@@ -654,11 +673,11 @@
     <div class="sheet-grid" id="subjectSheetGrid"></div>
   </div>
 <script src="js/narration.js?v=hangfix-20261224"></script>
-<script src="js/gemini.js?v=videosets-20261224"></script>
+<script src="js/gemini.js?v=qpr-20261224"></script>
 <script src="js/bank.js?v=hangfix-20261224"></script>
 <script src="js/finance.js?v=hangfix-20261224"></script>
 <script src="js/render.js?v=urdu-right-20261224"></script>
-<script src="js/app.js?v=videosets-20261224"></script>
+<script src="js/app.js?v=qpr-20261224"></script>
 <script src="js/lock.js?v=hangfix-20261224"></script>
 </body>
 </html>

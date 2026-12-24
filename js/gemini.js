@@ -1052,7 +1052,10 @@
     });
   }
 
-  /* ---------- Finance voice batch: 5 items = 1 request ----------
+  /* ---------- Finance voice batch: items per request option ----------
+     Owner order 2026-12-24: wahi Questions-per-request pick yahan
+     bhi lagta hai (1/2/3/5 proven, 10 try combined segment se,
+     fail par 5+5 fallback).
      items: [{question, answer}] ya {qText, aText} ya strings; ya
      opts.speechFor(item, index) -> {question, answer}. Har item ke
      do segments (sawal, jawab) ek group hain; planner lambi batch
@@ -1062,7 +1065,7 @@
      item khamosh rehta hai aur error report mein aata hai.
      -> { results: [{question, answer}], requestCount,
           plannedRequests, errors, silentItems } */
-  function financeVoiceBatch(items, lang, opts) {
+  function financeVoiceBatchChunk(items, lang, opts) {
     opts = opts || {};
     var list = items || [];
     var audioCtx = opts.audioCtx || null;
@@ -1073,6 +1076,9 @@
     if (!audioCtx) {
       return Promise.reject(new Error('Finance voice needs an AudioContext (opts.audioCtx).'));
     }
+    var perRequest = [1, 2, 3, 5, 10].indexOf(parseInt(opts.itemsPerRequest, 10)) >= 0
+      ? parseInt(opts.itemsPerRequest, 10) : 5;
+    var combined = perRequest > 8;
     var slotOpts = {
       slot: opts.slot || (lang === 'ur' ? 'urdu' : 'personal-finance'),
       fallbackSlot: opts.fallbackSlot || (lang === 'ur' ? 'urdu' : 'english'),
@@ -1080,7 +1086,10 @@
       voice: opts.voice,
       apiKey: opts.apiKey,
       onRequest: opts.onRequest,
-      maxBatchChars: opts.maxBatchChars || 3000
+      maxBatchChars: opts.maxBatchChars || (combined ? 4000
+        : perRequest === 5 ? 3000
+        : Math.min(4200, Math.max(1200, perRequest * 600))),
+      maxBatchSegments: combined ? 16 : Math.min(16, perRequest * 2)
     };
     var texts = [];
     var groups = [];
@@ -1118,9 +1127,65 @@
         silentItems: list.map(function (_, i) { return i; })
       });
     }
-    var batchOpts = Object.assign({}, slotOpts, { groups: groups });
-    return synthesizeBatchSegments(texts, audioCtx, batchOpts)
+    var combinedTexts = list.map(function (item, i) {
+      return (texts[i * 2] + ' <long pause> ' + texts[i * 2 + 1]).trim();
+    });
+    if (combined && (combinedTexts.some(function (t) { return t.length > 1150; }) ||
+        combinedTexts.reduce(function (sum, t) { return sum + t.length; }, 0) > 4000)) {
+      // Lambay items ek request mein saaf nahi jayenge — 5+5 route.
+      return financeVoiceBatch(list, lang,
+        Object.assign({}, opts, { itemsPerRequest: 5 }));
+    }
+    var batchTexts = combined ? combinedTexts : texts;
+    var batchGroups = combined ? list.map(function (item, i) { return i; }) : groups;
+    var batchOpts = Object.assign({}, slotOpts, { groups: batchGroups });
+    return synthesizeBatchSegments(batchTexts, audioCtx, batchOpts)
       .then(function (clips) {
+        if (combined) {
+          var quotaFail = (clips.errors || []).some(isQuotaError);
+          var combinedBad = (clips.errors && clips.errors.length) ||
+            (clips.silentSegments && clips.silentSegments.length);
+          if (!combinedBad) {
+            try {
+              list.forEach(function (item, i) {
+                var pair = splitBatchBuffer(clips[i],
+                  [texts[i * 2], texts[i * 2 + 1]], audioCtx);
+                results[i] = { question: pair[0], answer: pair[1] };
+              });
+              return {
+                results: results, requestCount: clips.requestCount,
+                plannedRequests: clips.plannedRequests,
+                errors: [], silentItems: []
+              };
+            } catch (splitErr) {
+              combinedBad = true;
+              clips.errors.push(splitErr);
+            }
+          }
+          if (combinedBad && !quotaFail) {
+            // 10 try fail: khamoshi ke bajaye proven 5+5 route.
+            return financeVoiceBatch(list, lang,
+              Object.assign({}, opts, { itemsPerRequest: 5 }))
+              .then(function (fallback) {
+                fallback.requestCount += clips.requestCount || 0;
+                fallback.plannedRequests += clips.plannedRequests || 0;
+                fallback.errors = (clips.errors || []).concat(fallback.errors || []);
+                return fallback;
+              });
+          }
+          return {
+            results: list.map(function (item, i) {
+              return {
+                question: silentBuffer(texts[i * 2], audioCtx),
+                answer: silentBuffer(texts[i * 2 + 1], audioCtx)
+              };
+            }),
+            requestCount: clips.requestCount,
+            plannedRequests: clips.plannedRequests,
+            errors: clips.errors.slice(),
+            silentItems: list.map(function (item, i) { return i; })
+          };
+        }
         var report = {
           requestCount: clips.requestCount,
           plannedRequests: clips.plannedRequests,
@@ -1180,6 +1245,46 @@
           return report;
         });
       });
+  }
+
+  // Items ko perRequest ke chunks mein baant kar chalata hai taake
+  // planner do chunks ko ek request mein na mila de (pick ka matlab
+  // wahi rahe jo owner ne chuna hai).
+  function financeVoiceBatch(items, lang, opts) {
+    opts = opts || {};
+    var list = items || [];
+    var perRequest = [1, 2, 3, 5, 10].indexOf(parseInt(opts.itemsPerRequest, 10)) >= 0
+      ? parseInt(opts.itemsPerRequest, 10) : 5;
+    if (list.length <= perRequest) return financeVoiceBatchChunk(list, lang, opts);
+    var aggregate = {
+      results: [], requestCount: 0, plannedRequests: 0,
+      errors: [], silentItems: []
+    };
+    var chain = Promise.resolve();
+    for (var start = 0; start < list.length; start += perRequest) {
+      (function (offset) {
+        chain = chain.then(function () {
+          var chunkOpts = Object.assign({}, opts);
+          if (opts.speechFor) {
+            chunkOpts.speechFor = function (item, i) {
+              return opts.speechFor(item, offset + i);
+            };
+          }
+          return financeVoiceBatchChunk(
+            list.slice(offset, offset + perRequest), lang, chunkOpts)
+            .then(function (r) {
+              aggregate.results = aggregate.results.concat(r.results || []);
+              aggregate.requestCount += r.requestCount || 0;
+              aggregate.plannedRequests += r.plannedRequests || 0;
+              aggregate.errors = aggregate.errors.concat(r.errors || []);
+              (r.silentItems || []).forEach(function (i) {
+                aggregate.silentItems.push(offset + i);
+              });
+            });
+        });
+      })(start);
+    }
+    return chain.then(function () { return aggregate; });
   }
 
   /* ---------- AI question check (Review Queue) ----------
