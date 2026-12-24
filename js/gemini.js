@@ -37,6 +37,20 @@
     return BATCH_MODELS.indexOf(m) >= 0 ? m : BATCH_MODEL;
   }
 
+  // Worker /tts batch hadd (worker.js se same): ek segment 1200 chars,
+  // ek batch 16 segments / 4200 chars. Is se lamba sawal poori batch
+  // girata tha; ab planner khud chhoti batches bana leta hai (neeche
+  // planBatches) — pehle sawal (group) ke hisaab se, phir segment,
+  // phir lamba segment jumlon mein toot kar.
+  var MAX_SEGMENT_CHARS = 1200;
+  var MAX_BATCH_SEGMENTS = 16;
+  var MAX_BATCH_CHARS = 4200;
+  // Text check model (voice nahi): 3.5 ka voice model nahi hai, aur
+  // gemini-3.5-flash ka exact text naam code/reports se confirm nahi
+  // hua, is liye pakka maujood gemini-2.5-flash istemal hota hai.
+  var CHECK_MODEL = 'gemini-2.5-flash';
+  var lastBatchReport = null;
+
   // Owner order 2026-12-24: English ahista, jaisay Urdu bolta hai,
   // taake Pakistan ke students samajh saken. Urdu script wali awaz
   // waisi hi; English slow + clear style mein.
@@ -65,6 +79,13 @@
   }
   function setKey(key) {
     try { localStorage.setItem(KEY_STORAGE, key || ''); } catch (e) { /* blocked */ }
+  }
+  // Backup key is browser ke localStorage mein plain rehti hai (sirf
+  // backup rasta; asal keys Cloudflare par encrypted hain). Settings
+  // se saaf karne ke liye ye do function hain.
+  function hasBackupKey() { return Boolean(getKey()); }
+  function clearBackupKey() {
+    try { localStorage.removeItem(KEY_STORAGE); } catch (e) { /* blocked */ }
   }
   function getPassword() {
     try { return localStorage.getItem(PASSWORD_STORAGE) || ''; } catch (e) { return ''; }
@@ -118,6 +139,9 @@
           if (!resp.ok) {
             var err = new Error(json.error || ('Voice server HTTP ' + resp.status));
             err.status = resp.status;
+            if (json.upstreamStatus) err.upstreamStatus = json.upstreamStatus;
+            if (json.keyBox) err.keyBox = json.keyBox;
+            if (json.model) err.model = json.model;
             throw err;
           }
           return json;
@@ -142,22 +166,29 @@
     return workerCall('/keys?slot=' + encodeURIComponent(slot), { method: 'DELETE' });
   }
 
-  function synthesizeViaWorkerOnce(text, model, voice, token, slot, fallbackSlot) {
+  function workerTtsOnce(body, token) {
     return fetch(WORKER_URL + '/tts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
-      body: JSON.stringify({
-        text: text, model: model, voice: voice,
-        slot: slot || '', fallbackSlot: fallbackSlot || ''
-      })
+      body: JSON.stringify(body)
     }).then(function (resp) {
       if (resp.ok) return resp.blob();
       return resp.json().catch(function () { return {}; }).then(function (json) {
         var err = new Error(json.error || ('Voice server HTTP ' + resp.status));
         err.status = resp.status;
+        if (json.upstreamStatus) err.upstreamStatus = json.upstreamStatus;
+        if (json.keyBox) err.keyBox = json.keyBox;
+        if (json.model) err.model = json.model;
         throw err;
       });
     });
+  }
+
+  function synthesizeViaWorkerOnce(text, model, voice, token, slot, fallbackSlot) {
+    return workerTtsOnce({
+      text: text, model: model, voice: voice,
+      slot: slot || '', fallbackSlot: fallbackSlot || ''
+    }, token);
   }
 
   function synthesizeViaWorker(text, model, voice, slot, fallbackSlot) {
@@ -229,7 +260,12 @@
         }
       })
     }).then(function (resp) {
-      if (!resp.ok) throw new Error('Gemini HTTP ' + resp.status);
+      if (!resp.ok) {
+        var err = new Error('Gemini HTTP ' + resp.status);
+        err.status = resp.status;
+        err.upstreamStatus = resp.status;
+        throw err;
+      }
       return resp.json();
     }).then(function (json) {
       var parts = (((json.candidates || [])[0] || {}).content || {}).parts || [];
@@ -242,9 +278,81 @@
     });
   }
 
+  /* ---------- ghalti ki pehchan: quota / network / 5xx ----------
+     Batch fail par sirf network ya 5xx par ek dafa wohi model dobara
+     chalta hai. Quota (429) par dobara nahi — aur doosri key bhi
+     khud nahi chalti (owner rule), jab tak opts.allowFallbackKey
+     true na ho. Har error mein key box aur model ka naam aata hai. */
+  function isQuotaError(err) {
+    if (!err) return false;
+    if (err.status === 429 || err.upstreamStatus === 429) return true;
+    return /quota|rate.?limit|resource.?exhausted|too many requests/i
+      .test(String(err.message || ''));
+  }
+  function isRetryableError(err) {
+    if (!err || isQuotaError(err)) return false;
+    var status = err.upstreamStatus || err.status || 0;
+    if (status >= 500) return true;
+    // fetch ka network fail: status hi nahi hota (TypeError).
+    return !status && /fetch|network|load failed|failed to/i
+      .test(String(err.message || ''));
+  }
+  function isBatchUnsupportedError(err) {
+    if (!err) return false;
+    var status = err.upstreamStatus || err.status || 0;
+    return (status === 400 || status === 404 || status === 501) &&
+      /batch|segment|unsupported|not supported/i.test(String(err.message || ''));
+  }
+  function boxNameFor(opts, err) {
+    if (err && err.keyBox) return err.keyBox;
+    if (opts && opts.apiKey) return 'backup key';
+    if (opts && opts.slot) return opts.slot;
+    if (opts && opts.fallbackSlot) return opts.fallbackSlot;
+    return getPassword() ? 'default' : 'backup key';
+  }
+  function decorateError(err, opts, model) {
+    var box = boxNameFor(opts, err);
+    var msg = String((err && err.message) || err || 'Voice failed.');
+    if (msg.indexOf('key box:') < 0) {
+      msg += ' (key box: ' + box + ', model: ' + (model || batchModel()) + ')';
+    } else if (msg.indexOf('model:') < 0 && model) {
+      msg = msg.replace(/\)\s*$/, ', model: ' + model + ')');
+    }
+    var out = new Error(msg);
+    if (err) {
+      out.status = err.status;
+      out.upstreamStatus = err.upstreamStatus;
+      out.keyBox = box;
+      out.model = model || (err && err.model);
+    }
+    return out;
+  }
+
   // Synthesize one narration text. Tries the selected model, then the
-  // next model in the chain. Resolves with a WAV Blob.
+  // next model in the chain. Resolves with a WAV Blob. Worker ki
+  // single-text hadd 1000 chars hai, is liye lamba text jumlon mein
+  // toot kar hisso mein banta hai aur WAV jud jata hai.
   function synthesize(text, opts) {
+    opts = opts || {};
+    var clean = String(text || '').trim();
+    if (clean.length > 950 && !opts._piece) {
+      var pieces = splitLongText(clean, 900);
+      var chain = Promise.resolve([]);
+      pieces.forEach(function (piece) {
+        chain = chain.then(function (blobs) {
+          var pieceOpts = Object.assign({}, opts, { _piece: true });
+          return synthesize(piece, pieceOpts).then(function (blob) {
+            blobs.push(blob);
+            return blobs;
+          });
+        });
+      });
+      return chain.then(function (blobs) { return joinWavBlobs(blobs); });
+    }
+    return synthesizeOneText(clean, opts);
+  }
+
+  function synthesizeOneText(text, opts) {
     opts = opts || {};
     var apiKey = opts.apiKey || getKey();
     var useWorker = !opts.apiKey && Boolean(getPassword());
@@ -267,9 +375,12 @@
       var call = useWorker
         ? synthesizeViaWorker(text, model, voice, opts.slot, opts.fallbackSlot)
         : synthesizeOnce(text, model, voice, apiKey);
-      return call.catch(function (err) {
+      return call.then(function (blob) {
+        blob.attempts = attempt;
+        return blob;
+      }).catch(function (err) {
         if (attempt < models.length) return next();
-        throw err;
+        throw decorateError(err, opts, model);
       });
     }
     return next();
@@ -286,21 +397,10 @@
      batch voice always uses 3.8 and never falls back to another model
      (a fallback would spend a second request). */
   function synthesizeBatchViaWorkerOnce(segments, voice, token, slot, fallbackSlot) {
-    return fetch(WORKER_URL + '/tts', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
-      body: JSON.stringify({
-        segments: segments, model: batchModel(), voice: voice,
-        slot: slot || '', fallbackSlot: fallbackSlot || ''
-      })
-    }).then(function (resp) {
-      if (resp.ok) return resp.blob();
-      return resp.json().catch(function () { return {}; }).then(function (json) {
-        var err = new Error(json.error || ('Voice server HTTP ' + resp.status));
-        err.status = resp.status;
-        throw err;
-      });
-    });
+    return workerTtsOnce({
+      segments: segments, model: batchModel(), voice: voice,
+      slot: slot || '', fallbackSlot: fallbackSlot || ''
+    }, token);
   }
 
   function synthesizeBatchViaWorker(segments, voice, slot, fallbackSlot) {
@@ -379,7 +479,12 @@
         }
       })
     }).then(function (resp) {
-      if (!resp.ok) throw new Error('Gemini HTTP ' + resp.status);
+      if (!resp.ok) {
+        var err = new Error('Gemini batch voice failed (HTTP ' + resp.status + ').');
+        err.status = resp.status;
+        err.upstreamStatus = resp.status;
+        throw err;
+      }
       return resp.json();
     }).then(function (json) {
       var blocks = [];
@@ -397,22 +502,277 @@
     });
   }
 
-  // One request for a whole batch of narration segments. No model
-  // fallback: a second attempt would spend another daily request.
-  function synthesizeBatch(segments, opts) {
+  /* ---------- lamba segment / batch planner ----------
+     1200 chars se lamba segment pehle jumlon, phir clause, phir
+     lafzon par tootta hai (aakhri hal hard cut). Phir batches banti
+     hain: pehle poora sawal (opts.groups mein har segment ka group
+     number; na ho to har segment apna group), sawal hadd se bara ho
+     to us ke segments, segment bara ho to us ke hisse. Har batch
+     worker ki hadd ke andar: 16 segments, 4200 chars (opts se kam
+     ho sakta hai). Ek lamba sawal ab poori batch nahi girata. */
+  function splitLongText(text, maxChars) {
+    var clean = String(text || '').trim();
+    if (!clean) return [];
+    if (clean.length <= maxChars) return [clean];
+    function pack(parts) {
+      var out = [];
+      var cur = '';
+      parts.forEach(function (part) {
+        var p = String(part || '').trim();
+        if (!p) return;
+        if (p.length > maxChars) {
+          if (cur) { out.push(cur); cur = ''; }
+          splitLongText(p, maxChars).forEach(function (sub) { out.push(sub); });
+          return;
+        }
+        if (cur && cur.length + 1 + p.length > maxChars) {
+          out.push(cur);
+          cur = p;
+        } else {
+          cur = cur ? cur + ' ' + p : p;
+        }
+      });
+      if (cur) out.push(cur);
+      return out;
+    }
+    var sentences = clean.match(/[^.!?؟۔]+[.!?؟۔]*/g) || [clean];
+    if (sentences.length > 1) return pack(sentences);
+    var clauses = clean.match(/[^,;:،]+[,;:،]*/g) || [clean];
+    if (clauses.length > 1) return pack(clauses);
+    var words = clean.split(/\s+/);
+    if (words.length > 1) return pack(words);
+    var hard = [];
+    for (var i = 0; i < clean.length; i += maxChars) {
+      hard.push(clean.slice(i, i + maxChars));
+    }
+    return hard;
+  }
+
+  // texts: segment strings. opts.groups[i] = sawal/group number.
+  // -> { batches: [{pieces:[{orig,text,group}], chars}], requestCount }
+  function planBatches(texts, opts) {
     opts = opts || {};
-    var clean = (segments || []).map(function (t) { return String(t || '').trim(); })
-      .filter(function (t) { return t.length > 0; });
-    if (!clean.length) return Promise.reject(new Error('No narration text for voice batch.'));
+    var maxChars = Math.min(opts.maxBatchChars || MAX_BATCH_CHARS, MAX_BATCH_CHARS);
+    var maxSegments = Math.min(opts.maxBatchSegments || MAX_BATCH_SEGMENTS,
+      MAX_BATCH_SEGMENTS);
+    var pieces = [];
+    (texts || []).forEach(function (text, orig) {
+      var group = opts.groups && opts.groups[orig] !== undefined
+        ? opts.groups[orig] : orig;
+      splitLongText(text, MAX_SEGMENT_CHARS).forEach(function (piece) {
+        pieces.push({ orig: orig, text: piece, group: group });
+      });
+    });
+    // Units: lagataar ek group ke pieces (poora sawal) ek unit.
+    var units = [];
+    pieces.forEach(function (piece) {
+      var last = units[units.length - 1];
+      if (last && last.group === piece.group) last.pieces.push(piece);
+      else units.push({ group: piece.group, pieces: [piece] });
+    });
+    var batches = [];
+    var cur = null;
+    function flush() { if (cur && cur.pieces.length) batches.push(cur); cur = null; }
+    function addPieces(list) {
+      var chars = list.reduce(function (s, p) { return s + p.text.length; }, 0);
+      if (cur && (cur.pieces.length + list.length > maxSegments ||
+          cur.chars + chars > maxChars)) flush();
+      if (!cur) cur = { pieces: [], chars: 0 };
+      list.forEach(function (p) { cur.pieces.push(p); });
+      cur.chars += chars;
+    }
+    units.forEach(function (unit) {
+      var unitChars = unit.pieces.reduce(function (s, p) { return s + p.text.length; }, 0);
+      if (unit.pieces.length <= maxSegments && unitChars <= maxChars) {
+        addPieces(unit.pieces);
+      } else {
+        // Sawal hadd se bara: us ke segments/hisse alag alag pack hon.
+        unit.pieces.forEach(function (piece) { addPieces([piece]); });
+      }
+    });
+    flush();
+    return { batches: batches, requestCount: batches.length, pieces: pieces };
+  }
+
+  function silentSecondsFor(text) {
+    // Takreeban 13 chars/second bolne ki raftaar; hadd 0.8–30s.
+    return Math.max(0.8, Math.min(30, String(text || '').length / 13));
+  }
+  function silentPcmBytes(text) {
+    var frames = Math.round(silentSecondsFor(text) * SAMPLE_RATE);
+    return new Uint8Array(frames * 2); // 16-bit mono khamoshi
+  }
+  function silentBuffer(text, audioCtx) {
+    var rate = (audioCtx && audioCtx.sampleRate) || SAMPLE_RATE;
+    var frames = Math.max(1, Math.round(silentSecondsFor(text) * rate));
+    return audioCtx.createBuffer(1, frames, rate);
+  }
+  function concatBuffers(buffers, audioCtx) {
+    if (buffers.length === 1) return buffers[0];
+    var channels = buffers[0].numberOfChannels;
+    var rate = buffers[0].sampleRate;
+    var total = buffers.reduce(function (s, b) { return s + b.length; }, 0);
+    var out = audioCtx.createBuffer(channels, total, rate);
+    for (var c = 0; c < channels; c++) {
+      var at = 0;
+      var target = out.getChannelData(c);
+      buffers.forEach(function (b) {
+        var data = b.getChannelData(Math.min(c, b.numberOfChannels - 1));
+        target.set(data, at);
+        at += b.length;
+      });
+    }
+    return out;
+  }
+  function pcmBytesFromWavBlob(blob) {
+    return blob.arrayBuffer().then(function (buf) {
+      var bytes = new Uint8Array(buf);
+      if (bytes.length > 44 && bytes[0] === 0x52 && bytes[1] === 0x49) {
+        var view = new DataView(buf);
+        var off = 12;
+        while (off + 8 <= bytes.length) {
+          var id = String.fromCharCode(bytes[off], bytes[off + 1],
+            bytes[off + 2], bytes[off + 3]);
+          var size = view.getUint32(off + 4, true);
+          if (id === 'data') return bytes.slice(off + 8, off + 8 + size);
+          off += 8 + size + (size % 2);
+        }
+      }
+      return bytes;
+    });
+  }
+  function joinWavBlobs(blobs) {
+    var chain = Promise.resolve([]);
+    blobs.forEach(function (blob) {
+      chain = chain.then(function (parts) {
+        return pcmBytesFromWavBlob(blob).then(function (pcm) {
+          parts.push(pcm);
+          return parts;
+        });
+      });
+    });
+    return chain.then(function (parts) {
+      var total = parts.reduce(function (s, p) { return s + p.length; }, 0);
+      var joined = new Uint8Array(total);
+      var at = 0;
+      parts.forEach(function (p) { joined.set(p, at); at += p.length; });
+      var blob = wavBlobFromPcmBytes(joined);
+      blob.attempts = blobs.reduce(function (s, b) { return s + (b.attempts || 1); }, 0);
+      return blob;
+    });
+  }
+
+  /* Ek sub-batch ki koshish. Qaidah:
+     - network/5xx fail: wohi model, wohi key box, sirf EK retry.
+     - quota (429): retry nahi; opts.allowFallbackKey true ho tab hi
+       agli key (topic -> language -> default), warna saaf error
+       jismein box aur model ka naam hai. Default false (owner rule:
+       chup chaap doosri key nahi).
+     - baqi fail: koi retry nahi.
+     report.requests mein asal koshishen ginti hain (retry samet). */
+  function attemptBatch(pieces, opts, report) {
+    var voice = opts.voice || getVoice();
     var apiKey = opts.apiKey || getKey();
     var useWorker = !opts.apiKey && Boolean(getPassword());
-    if (!useWorker && !apiKey) {
-      return Promise.reject(new Error('No voice set — add the voice password in Settings, or render silent.'));
+    var model = batchModel();
+    var candidates = [{ slot: opts.slot || '', fallbackSlot: opts.fallbackSlot || '' }];
+    if (opts.allowFallbackKey && useWorker) {
+      if (opts.fallbackSlot && opts.fallbackSlot !== opts.slot) {
+        candidates.push({ slot: opts.fallbackSlot, fallbackSlot: '' });
+      }
+      candidates.push({ slot: '', fallbackSlot: '' });
     }
-    var voice = opts.voice || getVoice();
-    return useWorker
-      ? synthesizeBatchViaWorker(clean, voice, opts.slot, opts.fallbackSlot)
-      : synthesizeBatchDirect(clean, voice, apiKey);
+    var texts = pieces.map(function (p) { return p.text; });
+    function tryCandidate(index, retried) {
+      var cand = candidates[index];
+      report.requests++;
+      if (opts.onRequest) {
+        opts.onRequest({
+          attempt: report.requests, planned: report.plannedRequests,
+          slot: cand.slot || 'default', model: model, segments: texts.length
+        });
+      }
+      var call = useWorker
+        ? synthesizeBatchViaWorker(texts, voice, cand.slot, cand.fallbackSlot)
+        : synthesizeBatchDirect(texts, voice, apiKey);
+      return call.then(function (blob) {
+        return { blob: blob, slotUsed: cand.slot || 'default', model: model };
+      }).catch(function (err) {
+        if (isQuotaError(err) && index + 1 < candidates.length) {
+          return tryCandidate(index + 1, false);
+        }
+        if (!retried && isRetryableError(err)) {
+          return tryCandidate(index, true);
+        }
+        var decorated = decorateError(err,
+          { slot: cand.slot, fallbackSlot: cand.fallbackSlot, apiKey: opts.apiKey },
+          model);
+        decorated.unsupported = isBatchUnsupportedError(err);
+        decorated.segments = pieces.map(function (p) { return p.orig; });
+        throw decorated;
+      });
+    }
+    return tryCandidate(0, false);
+  }
+
+  function voiceRouteOrThrow(opts) {
+    var apiKey = opts.apiKey || getKey();
+    if (!opts.apiKey && !getPassword() && !apiKey) {
+      throw new Error('No voice set — add the voice password in Settings, or render silent.');
+    }
+  }
+
+  // Batch awaz ek WAV mein. Lamba segment/batch khud chhoti batches
+  // mein bant jata hai; jo sub-batch fail ho us ki jagah khamoshi aa
+  // jati hai aur error report mein rehta hai (blob.errors,
+  // blob.requestCount = asal koshishen, blob.plannedRequests).
+  function synthesizeBatch(segments, opts) {
+    opts = opts || {};
+    var texts = (segments || []).map(function (t) { return String(t || '').trim(); });
+    if (!texts.some(function (t) { return t.length > 0; })) {
+      return Promise.reject(new Error('No narration text for voice batch.'));
+    }
+    try { voiceRouteOrThrow(opts); } catch (err) { return Promise.reject(err); }
+    var plan = planBatches(texts, opts);
+    var report = {
+      plannedRequests: plan.requestCount, requests: 0,
+      errors: [], silentSegments: [], model: batchModel()
+    };
+    var chain = Promise.resolve([]);
+    plan.batches.forEach(function (batch) {
+      chain = chain.then(function (pcmParts) {
+        return attemptBatch(batch.pieces, opts, report)
+          .then(function (result) { return pcmBytesFromWavBlob(result.blob); })
+          .catch(function (err) {
+            report.errors.push(err);
+            batch.pieces.forEach(function (piece) {
+              if (report.silentSegments.indexOf(piece.orig) < 0) {
+                report.silentSegments.push(piece.orig);
+              }
+            });
+            var parts = batch.pieces.map(function (p) { return silentPcmBytes(p.text); });
+            var total = parts.reduce(function (s, p) { return s + p.length; }, 0);
+            var joined = new Uint8Array(total);
+            var at = 0;
+            parts.forEach(function (p) { joined.set(p, at); at += p.length; });
+            return joined;
+          })
+          .then(function (pcm) { pcmParts.push(pcm); return pcmParts; });
+      });
+    });
+    return chain.then(function (pcmParts) {
+      var total = pcmParts.reduce(function (s, p) { return s + p.length; }, 0);
+      var joined = new Uint8Array(total);
+      var at = 0;
+      pcmParts.forEach(function (p) { joined.set(p, at); at += p.length; });
+      var blob = wavBlobFromPcmBytes(joined);
+      blob.requestCount = report.requests;
+      blob.plannedRequests = report.plannedRequests;
+      blob.errors = report.errors;
+      blob.silentSegments = report.silentSegments;
+      lastBatchReport = report;
+      return blob;
+    });
   }
 
   /* Split one batch WAV back into its segment clips on the long
@@ -533,11 +893,297 @@
     return clips;
   }
 
-  // Synthesize a batch and split it into one AudioBuffer per segment.
+  // Batch awaz, har asal segment ke liye ek AudioBuffer. Planner
+  // lambi batch ko chhoti batches mein bant deta hai; jo sub-batch
+  // fail ho (retry/fallback ke baad bhi) us ke segments khamosh
+  // buffer ban jate hain — poori video nahi rukti — aur saaf error
+  // clips.errors mein aata hai (key box + model ke naam ke saath).
+  // clips.requestCount = asal Gemini koshishen (retry samet),
+  // clips.plannedRequests = planner ki ginti, clips.silentSegments
+  // = khamosh hue segment number.
   function synthesizeBatchSegments(texts, audioCtx, opts) {
-    return synthesizeBatch(texts, opts)
-      .then(function (blob) { return decodeWav(blob, audioCtx); })
-      .then(function (buffer) { return splitBatchBuffer(buffer, texts, audioCtx); });
+    opts = opts || {};
+    var clean = (texts || []).map(function (t) { return String(t || '').trim(); });
+    if (!clean.some(function (t) { return t.length > 0; })) {
+      return Promise.reject(new Error('No narration text for voice batch.'));
+    }
+    try { voiceRouteOrThrow(opts); } catch (err) { return Promise.reject(err); }
+    var plan = planBatches(clean, opts);
+    var report = {
+      plannedRequests: plan.requestCount, requests: 0,
+      errors: [], silentSegments: [], model: batchModel()
+    };
+    var pieceClips = {}; // "orig:pieceIndex" -> buffer; tartib pieces se
+    var pieceOrder = [];
+    plan.pieces.forEach(function (piece, i) { pieceOrder.push(i); });
+    var chain = Promise.resolve();
+    plan.batches.forEach(function (batch) {
+      chain = chain.then(function () {
+        return attemptBatch(batch.pieces, opts, report)
+          .then(function (result) { return decodeWav(result.blob, audioCtx); })
+          .then(function (buffer) {
+            return splitBatchBuffer(buffer,
+              batch.pieces.map(function (p) { return p.text; }), audioCtx);
+          })
+          .then(function (clips) {
+            batch.pieces.forEach(function (piece, i) {
+              pieceClips[plan.pieces.indexOf(piece)] = clips[i];
+            });
+          })
+          .catch(function (err) {
+            var decorated = err && err.segments ? err
+              : decorateError(err, opts, batchModel());
+            if (!decorated.segments) {
+              decorated.segments = batch.pieces.map(function (p) { return p.orig; });
+            }
+            report.errors.push(decorated);
+            batch.pieces.forEach(function (piece) {
+              pieceClips[plan.pieces.indexOf(piece)] =
+                silentBuffer(piece.text, audioCtx);
+              if (report.silentSegments.indexOf(piece.orig) < 0) {
+                report.silentSegments.push(piece.orig);
+              }
+            });
+          });
+      });
+    });
+    return chain.then(function () {
+      var byOrig = clean.map(function () { return []; });
+      plan.pieces.forEach(function (piece, i) {
+        byOrig[piece.orig].push(pieceClips[i] || silentBuffer(piece.text, audioCtx));
+      });
+      var clips = clean.map(function (text, orig) {
+        if (!byOrig[orig].length) return silentBuffer(text || ' ', audioCtx);
+        return concatBuffers(byOrig[orig], audioCtx);
+      });
+      clips.requestCount = report.requests;
+      clips.plannedRequests = report.plannedRequests;
+      clips.errors = report.errors;
+      clips.silentSegments = report.silentSegments;
+      clips.report = report;
+      lastBatchReport = report;
+      return clips;
+    });
+  }
+
+  /* ---------- Finance voice batch: 5 items = 1 request ----------
+     items: [{question, answer}] ya {qText, aText} ya strings; ya
+     opts.speechFor(item, index) -> {question, answer}. Har item ke
+     do segments (sawal, jawab) ek group hain; planner lambi batch
+     khud bant deta hai. Sirf jab batch route unsupported ho (400/
+     404/501 batch error) tab un items ki awaz per-item banti hai —
+     quota/network fail par per-item nahi (quota bachana hai), woh
+     item khamosh rehta hai aur error report mein aata hai.
+     -> { results: [{question, answer}], requestCount,
+          plannedRequests, errors, silentItems } */
+  function financeVoiceBatch(items, lang, opts) {
+    opts = opts || {};
+    var list = items || [];
+    var audioCtx = opts.audioCtx || null;
+    if (!audioCtx && typeof window !== 'undefined' &&
+        (window.AudioContext || window.webkitAudioContext)) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    if (!audioCtx) {
+      return Promise.reject(new Error('Finance voice needs an AudioContext (opts.audioCtx).'));
+    }
+    var slotOpts = {
+      slot: opts.slot || (lang === 'ur' ? 'urdu' : 'personal-finance'),
+      fallbackSlot: opts.fallbackSlot || (lang === 'ur' ? 'urdu' : 'english'),
+      allowFallbackKey: Boolean(opts.allowFallbackKey),
+      voice: opts.voice,
+      apiKey: opts.apiKey,
+      onRequest: opts.onRequest,
+      maxBatchChars: opts.maxBatchChars || 3000
+    };
+    var texts = [];
+    var groups = [];
+    list.forEach(function (item, i) {
+      var speech = opts.speechFor ? opts.speechFor(item, i) : item;
+      var q = '';
+      var a = '';
+      if (typeof speech === 'string') { q = speech; }
+      else if (speech) {
+        q = speech.question || speech.qText || speech.questionText || '';
+        a = speech.answer || speech.aText || speech.answerText || '';
+      }
+      texts.push(String(q || '').trim());
+      groups.push(i);
+      texts.push(String(a || '').trim());
+      groups.push(i);
+    });
+    var results = list.map(function () { return { question: null, answer: null }; });
+    if (!list.length) {
+      return Promise.resolve({
+        results: results, requestCount: 0, plannedRequests: 0,
+        errors: [], silentItems: []
+      });
+    }
+    if (!hasVoice() && !opts.apiKey) {
+      list.forEach(function (item, i) {
+        results[i] = {
+          question: silentBuffer(texts[i * 2], audioCtx),
+          answer: silentBuffer(texts[i * 2 + 1], audioCtx)
+        };
+      });
+      return Promise.resolve({
+        results: results, requestCount: 0, plannedRequests: 0,
+        errors: [new Error('No voice set — finance voice is silent.')],
+        silentItems: list.map(function (_, i) { return i; })
+      });
+    }
+    var batchOpts = Object.assign({}, slotOpts, { groups: groups });
+    return synthesizeBatchSegments(texts, audioCtx, batchOpts)
+      .then(function (clips) {
+        var report = {
+          requestCount: clips.requestCount,
+          plannedRequests: clips.plannedRequests,
+          errors: clips.errors.slice(),
+          silentItems: []
+        };
+        list.forEach(function (item, i) {
+          results[i] = { question: clips[i * 2], answer: clips[i * 2 + 1] };
+        });
+        var unsupportedItems = {};
+        clips.errors.forEach(function (err) {
+          if (err.unsupported) {
+            (err.segments || []).forEach(function (seg) {
+              unsupportedItems[Math.floor(seg / 2)] = true;
+            });
+          }
+        });
+        var silent = {};
+        (clips.silentSegments || []).forEach(function (seg) {
+          silent[Math.floor(seg / 2)] = true;
+        });
+        var chain = Promise.resolve();
+        Object.keys(unsupportedItems).forEach(function (key) {
+          var i = Number(key);
+          chain = chain.then(function () {
+            // Batch unsupported: sirf in items ki per-item awaz.
+            var perOpts = {
+              slot: slotOpts.slot, fallbackSlot: slotOpts.fallbackSlot,
+              voice: slotOpts.voice, apiKey: slotOpts.apiKey
+            };
+            return synthesize(texts[i * 2], perOpts)
+              .then(function (blob) {
+                report.requestCount += blob.attempts || 1;
+                return decodeWav(blob, audioCtx);
+              })
+              .then(function (buf) {
+                results[i].question = buf;
+                return synthesize(texts[i * 2 + 1], perOpts)
+                  .then(function (blob2) {
+                    report.requestCount += blob2.attempts || 1;
+                    return decodeWav(blob2, audioCtx);
+                  })
+                  .then(function (buf2) {
+                    results[i].answer = buf2;
+                    delete silent[i];
+                  });
+              })
+              .catch(function (err) {
+                report.errors.push(decorateError(err, perOpts, getModel()));
+              });
+          });
+        });
+        return chain.then(function () {
+          report.silentItems = Object.keys(silent).map(Number)
+            .sort(function (a, b) { return a - b; });
+          report.results = results;
+          return report;
+        });
+      });
+  }
+
+  /* ---------- AI question check (Review Queue) ----------
+     Worker /check par jata hai (password token lazmi), key box wohi
+     tartib: topic -> language -> default. Jawab hamesha
+     { ok, issues, suggestedCorrect } — kuch bhi ghalat ho to
+     { ok:false, issues:['AI check unavailable'], suggestedCorrect:null }
+     wapas aata hai, throw nahi hota. */
+  function checkQuestion(q, opts) {
+    opts = opts || {};
+    q = q || {};
+    var unavailable = {
+      ok: false, issues: ['AI check unavailable'], suggestedCorrect: null
+    };
+    if (!getPassword()) return Promise.resolve(unavailable);
+    var topic = q.domain || q.topic || '';
+    var urdu = /[\u0600-\u06FF]/.test(String(q.question || ''));
+    var slot = opts.slot || (topic ? slugifySlot(topic) : '');
+    var fallbackSlot = opts.fallbackSlot || (urdu ? 'urdu' : 'english');
+    return workerCall('/check', {
+      method: 'POST',
+      body: {
+        question: String(q.question || ''),
+        options: Array.isArray(q.options) ? q.options.map(String) : [],
+        correct: String(q.correct || ''),
+        explanation: String(q.explanation || ''),
+        slot: slot,
+        fallbackSlot: fallbackSlot
+      }
+    }).then(function (json) {
+      if (!json || typeof json.ok !== 'boolean' || !Array.isArray(json.issues)) {
+        return unavailable;
+      }
+      var suggested = typeof json.suggestedCorrect === 'string'
+        ? json.suggestedCorrect.trim().toUpperCase().charAt(0) : '';
+      return {
+        ok: json.ok,
+        issues: json.issues.filter(function (x) { return typeof x === 'string'; })
+          .slice(0, 10),
+        suggestedCorrect: 'ABCD'.indexOf(suggested) >= 0 ? suggested : null,
+        model: json.model || CHECK_MODEL,
+        keyBox: json.keyBox || slot || fallbackSlot || 'default'
+      };
+    }).catch(function () { return unavailable; });
+  }
+
+  /* ---------- Settings cloud sync (Worker /settings) ----------
+     UI/settings/selection/saved looks/history-meta/finance text
+     Cloudflare KV mein save hota hai taake doosri device par bhi
+     mile. Password, backup key, token, secret aur blob/data-URL
+     kabhi nahi jate — client bhi rokta hai, Worker bhi. */
+  var SETTINGS_MAX_BYTES = 180 * 1024;
+  function cleanSettingsValue(value, depth) {
+    if (depth > 8) return undefined;
+    if (value === null || typeof value === 'boolean' ||
+        typeof value === 'number') return value;
+    if (typeof value === 'string') {
+      if (value.indexOf('data:') === 0) return undefined;
+      return value.slice(0, 60000);
+    }
+    if (Array.isArray(value)) {
+      return value.slice(0, 1000)
+        .map(function (v) { return cleanSettingsValue(v, depth + 1); })
+        .filter(function (v) { return v !== undefined; });
+    }
+    if (value && typeof value === 'object') {
+      var out = {};
+      Object.keys(value).forEach(function (key) {
+        if (/password|passwd|api[-_]?key|backup[-_]?key|token|secret/i.test(key)) return;
+        var cleaned = cleanSettingsValue(value[key], depth + 1);
+        if (cleaned !== undefined) out[key] = cleaned;
+      });
+      return out;
+    }
+    return undefined;
+  }
+  function saveSettings(settings) {
+    var cleaned = cleanSettingsValue(settings || {}, 0) || {};
+    var text = JSON.stringify(cleaned);
+    if (text.length > SETTINGS_MAX_BYTES) {
+      return Promise.reject(new Error(
+        'Settings boht bare hain (' + text.length + ' chars), Cloudflare par save nahi hue.'));
+    }
+    return workerCall('/settings', {
+      method: 'POST', body: { settings: cleaned }
+    });
+  }
+  // -> { settings, updatedAt, exists }
+  function loadSettings() {
+    return workerCall('/settings');
   }
 
   // Decode a WAV blob to an AudioBuffer for mixing into the render.
@@ -580,6 +1226,19 @@
     voiceStyleFor: voiceStyleFor,
     listKeys: listKeys,
     saveKey: saveKey,
-    deleteKey: deleteKey
+    deleteKey: deleteKey,
+    hasBackupKey: hasBackupKey,
+    clearBackupKey: clearBackupKey,
+    CHECK_MODEL: CHECK_MODEL,
+    MAX_SEGMENT_CHARS: MAX_SEGMENT_CHARS,
+    MAX_BATCH_SEGMENTS: MAX_BATCH_SEGMENTS,
+    MAX_BATCH_CHARS: MAX_BATCH_CHARS,
+    splitLongText: splitLongText,
+    planBatches: planBatches,
+    financeVoiceBatch: financeVoiceBatch,
+    checkQuestion: checkQuestion,
+    saveSettings: saveSettings,
+    loadSettings: loadSettings,
+    lastBatchReport: function () { return lastBatchReport; }
   };
 })();

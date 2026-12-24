@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="light" />
 <title>One Studio Web — Money Quiz Studio</title>
-<link rel="stylesheet" href="css/style.css?v=owner-lock-20261224" />
+<link rel="stylesheet" href="css/style.css?v=fixall-20261224" />
 </head>
 <body class="locked">
 <div class="lock-screen" id="lockScreen" role="dialog" aria-modal="true" aria-labelledby="lockTitle">
@@ -123,8 +123,25 @@
                 <button type="button" data-pick="manual">Manual</button>
                 <button type="button" data-pick="shuffle">Shuffle</button>
               </div>
-              <p class="hint" id="pickHint">Auto: bank se pehle sawal, flagged sawal shamil nahi.</p>
+              <p class="hint" id="pickHint">Auto: sirf verified sawal, unused pehle. Draft chahiye to neeche wala toggle on karein.</p>
+              <label class="check-line"><input type="checkbox" id="includeDraft" /> Include draft questions (auto/shuffle)</label>
+              <p class="hint" id="pickWarning" aria-live="polite"></p>
             </div>
+            <div class="field"><p class="label">Video size</p>
+              <div class="seg" role="group" aria-label="Video size">
+                <button type="button" aria-pressed="true" data-aspect="9:16" class="active">Shorts 9:16</button>
+                <button type="button" aria-pressed="false" data-aspect="16:9">Long 16:9</button>
+              </div>
+              <p class="hint">Shorts = vertical 1080×1920, zyada se zyada 10 sawal. Long = 1920×1080.</p>
+            </div>
+            <div class="two">
+              <div class="field"><label class="label" for="nvClass">Class</label>
+                <select id="nvClass"><option value="">All classes</option><option>9</option><option>10</option><option>11</option><option>12</option></select></div>
+              <div class="field"><label class="label" for="nvSubject">Subject</label>
+                <select id="nvSubject"><option value="">All subjects</option></select></div>
+            </div>
+            <div class="field"><label class="label" for="nvChapter">Chapter</label>
+              <select id="nvChapter"><option value="">All chapters</option></select></div>
           </div>
 
           <div class="card">
@@ -165,7 +182,7 @@
           </div>
 
           <div class="make-row sticky-make">
-            <button class="btn" type="button" id="previewBtn">Preview (first question)</button>
+            <button class="btn" type="button" id="previewBtn">Light preview (no voice)</button>
             <button class="btn primary big" type="button" id="makeVideoBtn">🎬&nbsp; Make Video</button>
           </div>
           <p class="save-note">Video downloads as a file — save it where you like.</p>
@@ -179,6 +196,21 @@
             <div class="make-row">
               <a class="btn navy" id="downloadBtn" hidden download="one-studio-video.webm">Download MP4</a>
               <button class="btn" type="button" data-nav="videos">My Videos</button>
+              <button class="btn danger" type="button" id="cancelRenderBtn" hidden>Cancel render</button>
+            </div>
+            <div class="yt-pack" id="ytPack" hidden>
+              <h3>YouTube pack</h3>
+              <p class="hint">Title/description/tags copy karein, thumbnail download karein, phir YouTube upload page khol kar video khud upload karein — auto-upload nahi hota.</p>
+              <div class="field"><label class="label" for="ytTitle">Title</label><input id="ytTitle" type="text" /></div>
+              <div class="field"><label class="label" for="ytDesc">Description</label><textarea id="ytDesc" rows="5"></textarea></div>
+              <div class="field"><label class="label" for="ytTags">Tags</label><input id="ytTags" type="text" /></div>
+              <div class="make-row">
+                <button class="btn small" type="button" id="ytCopyTitle">Copy title</button>
+                <button class="btn small" type="button" id="ytCopyDesc">Copy description</button>
+                <button class="btn small" type="button" id="ytCopyTags">Copy tags</button>
+                <button class="btn small" type="button" id="ytThumbBtn">Thumbnail PNG 1280×720</button>
+                <a class="btn small navy" id="ytUploadLink" target="_blank" rel="noopener" href="https://www.youtube.com/upload">Open YouTube upload</a>
+              </div>
             </div>
           </div>
         </div>
@@ -189,7 +221,7 @@
             <button class="btn small" type="button" id="previewPlayBtn">▶&nbsp; Play preview</button>
             <button class="btn small" type="button" id="previewNextBtn">Next question →</button>
           </div>
-          <p class="hint center" id="previewCaption">Live preview — asal template ki pehli screen</p>
+          <p class="hint center" id="previewCaption">Light preview — ek frame, koi voice request nahi</p>
         </div>
       </div>
     </section>
@@ -206,6 +238,22 @@
         </div>
       </div>
       <div class="bank-topics" id="bankTopicChips" aria-label="Bank topics"></div>
+      <div class="toolbar filter-row">
+        <label class="label inline" for="bankClass">Class</label>
+        <select id="bankClass"><option value="">All</option><option>9</option><option>10</option><option>11</option><option>12</option></select>
+        <label class="label inline" for="bankSubject">Subject</label>
+        <select id="bankSubject"><option value="">All subjects</option></select>
+        <label class="label inline" for="bankChapter">Chapter</label>
+        <select id="bankChapter"><option value="">All chapters</option></select>
+      </div>
+      <div class="toolbar">
+        <span class="label inline">CSV import:</span>
+        <div class="seg" role="group" aria-label="CSV import mode">
+          <button type="button" data-import-mode="merge" class="active" aria-pressed="true">Merge (default)</button>
+          <button type="button" data-import-mode="replace" aria-pressed="false">Replace bank</button>
+        </div>
+        <button type="button" class="btn" id="resetUsedBtn">Reset used marks</button>
+      </div>
       <div class="toolbar">
         <label class="btn" for="csvFile">⬆&nbsp; Import CSV</label>
         <input type="file" id="csvFile" accept=".csv,text/csv" hidden />
@@ -217,7 +265,7 @@
       </div>
       <p class="muted" id="bankSummary">0 questions in the bank.</p>
       <p class="muted" id="bankCloudStatus"></p>
-      <p class="hint">CSV header: certificate,domain,objective,question,option_a,option_b,option_c,option_d,correct,explanation,source,formulanames,formulanamesur,notes</p>
+      <p class="hint">CSV header: certificate,domain,objective,question,option_a,option_b,option_c,option_d,correct,explanation,source,formulanames,formulanamesur,notes,classLevel,subject,chapter</p>
 
       <div class="card" id="addQuestionCard" hidden>
         <h2 id="addQuestionTitle">Add question</h2>
@@ -234,6 +282,18 @@
             <select id="aqCorrect"><option>A</option><option>B</option><option>C</option><option>D</option></select></div>
           <div class="field"><label class="label" for="aqExplanation">Explanation</label><input id="aqExplanation" type="text" placeholder="One-line reason" /></div>
         </div>
+        <div class="two">
+          <div class="field"><label class="label" for="aqClass">Class</label>
+            <select id="aqClass"><option value="">—</option><option>9</option><option>10</option><option>11</option><option>12</option></select></div>
+          <div class="field"><label class="label" for="aqSubject">Subject</label><input id="aqSubject" type="text" /></div>
+          <div class="field"><label class="label" for="aqChapter">Chapter</label><input id="aqChapter" type="text" /></div>
+          <div class="field"><label class="label" for="aqSource">Source</label><input id="aqSource" type="text" /></div>
+          <div class="field"><label class="label" for="aqObjective">Objective</label><input id="aqObjective" type="text" /></div>
+          <div class="field"><label class="label" for="aqCertificate">Certificate</label><input id="aqCertificate" type="text" /></div>
+          <div class="field"><label class="label" for="aqFormula">Formula names</label><input id="aqFormula" type="text" /></div>
+          <div class="field"><label class="label" for="aqFormulaUr">Formula names (Urdu)</label><input id="aqFormulaUr" type="text" /></div>
+        </div>
+        <div class="field"><label class="label" for="aqNotes">Notes</label><textarea id="aqNotes" rows="2"></textarea></div>
         <div class="make-row">
           <button type="button" class="btn primary" id="aqSaveBtn">Save question</button>
           <button type="button" class="btn" id="aqCancelBtn">Cancel</button>
@@ -250,7 +310,7 @@
         <button type="button" class="btn primary small" id="useSelectedBtn">Use selected in video</button>
         <button type="button" class="btn small" id="exportSelectedBtn">Export selected</button>
       </div>
-      <div class="card"><div id="bankRows"></div><div class="bank-list" id="bankList" hidden></div></div>
+      <div class="card"><div id="bankRows"></div><div class="bank-list" id="bankList" hidden></div><div class="make-row pager-row"><button type="button" class="btn" id="bankShowMoreBtn" hidden>Show more</button></div></div>
     </section>
 
     <!-- ============ Review Queue ============ -->
@@ -258,7 +318,12 @@
       <div class="sync-note"><span class="sync-ico">✓</span><div><b>Review Queue</b><br/>
         Draft aur flagged sawal yahan aate hain. <b>Keep</b> = verified, video mein chalega.
         <b>Reject</b> = flagged, auto-pick se bahir rahega — sawal delete nahi hota.</div></div>
-      <div class="card"><div id="reviewRows"></div></div>
+      <div class="toolbar">
+        <button type="button" class="btn primary" id="reviewCheckAllBtn">AI check all shown</button>
+        <span class="muted" id="reviewCheckStatus" aria-live="polite"></span>
+      </div>
+      <div class="card"><div id="reviewRows"></div>
+        <div class="make-row pager-row"><button type="button" class="btn" id="reviewShowMoreBtn" hidden>Show more</button></div></div>
     </section>
 
     <!-- ============ My Videos ============ -->
@@ -337,7 +402,7 @@
             <div class="saved-looks" id="savedLooks"></div>
             <div class="make-row design-save-row"><input id="lookName" type="text" maxlength="28" placeholder="Is look ka naam likhein…" />
             <button type="button" class="btn primary" id="saveLookBtn">Save look</button></div>
-            <p class="hint">Saved looks zyada se zyada 4 rakhe jate hain taake screen par scroll kabhi na aye.</p>
+            <p class="hint">Saved looks zyada se zyada 12 rakhe jate hain.</p>
           </div>
         </div>
       </div>
@@ -347,11 +412,23 @@
     <section class="view" id="view-finance">
       <div class="card">
         <h2>Number Questions (Finance)</h2>
-        <p class="hint">One video = 8–10 short questions, each a different topic. Question → big number → one line reason.</p>
+        <p class="hint">One video = 8–20 short questions, each a different topic. Question → big number → one line reason.</p>
         <p class="label">Language set</p>
         <div class="seg" role="group" aria-label="Finance language">
           <button type="button" aria-pressed="true" data-fin-lang="ur" class="active">Urdu · rupees</button>
           <button type="button" aria-pressed="false" data-fin-lang="en">English · dollars</button>
+        </div>
+        <div class="two">
+          <div class="field"><p class="label">Video size</p>
+            <div class="seg" role="group" aria-label="Finance video size">
+              <button type="button" data-fin-aspect="9:16" class="active" aria-pressed="true">Shorts 9:16</button>
+              <button type="button" data-fin-aspect="16:9" aria-pressed="false">Long 16:9</button>
+            </div></div>
+          <div class="field"><p class="label">Format</p>
+            <div class="seg" role="group" aria-label="Finance format">
+              <button type="button" data-fin-format="fast" class="active" aria-pressed="true">Fast</button>
+              <button type="button" data-fin-format="classic" aria-pressed="false">Classic</button>
+            </div></div>
         </div>
         <div class="field"><label class="label" for="finChannel">Channel name (footer on every screen)</label>
           <input id="finChannel" type="text" placeholder="e.g. One Studio" autocomplete="off" /></div>
@@ -359,10 +436,10 @@
           <textarea class="fin-textarea" id="finItemsUr" rows="8" placeholder="Sawal | bara number | ek line wajah"></textarea></div>
         <div class="field"><label class="label" for="finItemsEn">English set — one item per line</label>
           <textarea class="fin-textarea" id="finItemsEn" rows="8" placeholder="Question | big number | one-line reason"></textarea></div>
-        <p class="hint">Format per line: <code>question | number | reason</code> — 8–10 lines. Rate numbers must be verified before the video.</p>
+        <p class="hint">Format per line: <code>question | number | reason</code> — 8–20 lines (max 20). Rate numbers must be verified before the video.</p>
         <p class="muted" id="finCount">0 items · Urdu set</p>
         <div class="make-row">
-          <button class="btn" type="button" id="finPreviewBtn">Preview (first item)</button>
+          <button class="btn" type="button" id="finPreviewBtn">Light preview (no voice)</button>
           <button class="btn primary" type="button" id="finMakeBtn">Make Finance Video</button>
         </div>
         <div class="render" id="finRenderBox" hidden>
@@ -370,7 +447,9 @@
           <div class="progress"><div class="progress-bar" id="finRenderBar" style="width:0%"></div></div>
           <video id="finVideoPreview" controls playsinline hidden></video>
           <div class="render-meta" id="finRenderMeta"></div>
-          <a class="btn navy" id="finDownloadBtn" hidden download="finance-video.webm">Download video</a>
+          <div class="make-row"><a class="btn navy" id="finDownloadBtn" hidden download="finance-video.webm">Download video</a>
+          <button class="btn danger" type="button" id="finCancelBtn" hidden>Cancel render</button></div>
+          <img id="finLightPreview" class="light-preview-img" alt="Finance light preview" hidden />
         </div>
         <div class="fin-actions">
           <h3>Voiced render (GitHub Actions)</h3>
@@ -394,6 +473,8 @@
             <input id="voicePassword" type="password" autocomplete="off" placeholder="Your voice password — key stays hidden" /></div>
           <div class="field"><label class="label" for="geminiKey">Gemini TTS key (backup only)</label>
             <input id="geminiKey" type="password" autocomplete="off" placeholder="Optional backup — leave empty when using the password" /></div>
+          <p class="hint warn" id="backupKeyWarn" hidden>⚠ Backup key is browser ke localStorage mein plain save hai — Cloudflare wali keys encrypted hain. Zaroorat na ho to remove kar dein.</p>
+          <div class="make-row"><button type="button" class="btn danger small" id="removeBackupKeyBtn" hidden>Remove backup key</button></div>
           <div class="two">
             <div class="field"><label class="label" for="voiceSelect">Voice</label><select id="voiceSelect"></select></div>
             <div class="field"><label class="label" for="modelSelect">TTS model</label><select id="modelSelect"></select></div>
@@ -424,6 +505,22 @@
           <div class="toggle-row"><div class="t"><b>Speak the options</b><span>Fast video mein</span></div>
             <button class="switch" type="button" role="switch" aria-checked="true" id="sw2SpeakOptions" aria-label="Speak the options"></button></div>
         </div>
+      </div>
+      <div class="card" style="margin-top:16px">
+        <h2>Channel &amp; background</h2>
+        <div class="two">
+          <div class="field"><label class="label" for="channelName">Channel name</label>
+            <input id="channelName" type="text" placeholder="e.g. Money Quiz" autocomplete="off" /></div>
+          <div class="field"><label class="label" for="channelTagline">Tagline</label>
+            <input id="channelTagline" type="text" placeholder="e.g. Practice questions" autocomplete="off" /></div>
+          <div class="field"><label class="label" for="videoLang">Video language</label>
+            <select id="videoLang"><option value="en">English</option><option value="ur">Urdu</option></select></div>
+          <div class="field"><label class="label" for="photoBgFile">Photo background</label>
+            <input id="photoBgFile" type="file" accept="image/*" /></div>
+        </div>
+        <p class="hint" id="photoBgStatus">Photo background nahi hai. Photo sirf is browser mein rehti hai (cloud settings mein nahi jati), zyada se zyada 2 MB.</p>
+        <div class="make-row"><button type="button" class="btn small" id="photoBgRemoveBtn" hidden>Remove photo background</button></div>
+        <p class="muted" id="cloudSyncStatus" aria-live="polite"></p>
       </div>
       <div class="card" style="margin-top:16px">
         <h2>Gemini keys — Urdu, English &amp; topics (separate)</h2>
@@ -461,12 +558,12 @@
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="js/narration.js"></script>
-<script src="js/gemini.js?v=english-slow-20261224"></script>
-<script src="js/bank.js?v=bank-cloudflare-20261224"></script>
-<script src="js/finance.js"></script>
-<script src="js/render.js?v=design-studio-20261224"></script>
-<script src="js/app.js?v=bank-cloudflare-20261224"></script>
-<script src="js/lock.js?v=lock-fix-20261224"></script>
+<script src="js/narration.js?v=fixall-20261224"></script>
+<script src="js/gemini.js?v=fixall-20261224"></script>
+<script src="js/bank.js?v=fixall-20261224"></script>
+<script src="js/finance.js?v=fixall-20261224"></script>
+<script src="js/render.js?v=fixall-20261224"></script>
+<script src="js/app.js?v=fixall-20261224"></script>
+<script src="js/lock.js?v=fixall-20261224"></script>
 </body>
 </html>

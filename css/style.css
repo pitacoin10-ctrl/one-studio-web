@@ -402,3 +402,26 @@ body.locked .lock-screen{display:grid}
 .lock-btn{width:100%;margin-top:14px;min-height:48px;font-size:16px}
 .lock-error{min-height:20px;margin-top:10px;color:#b3261e;font-weight:700;font-size:13.5px;text-align:center}
 .lock-hint{margin-top:6px}
+
+/* 2026-12-24 fix-all: filters, used badge, review check, yt pack */
+.label.inline{display:inline-block;margin:0}
+.filter-row select{width:auto;flex:1;min-width:120px}
+.badge.used{background:#e0e7ff;color:#3730a3}
+.badge.unused{background:#ecfdf5;color:#047857}
+.mini-btn.delete-one{color:var(--red)}
+.pager-row{justify-content:center;margin-top:12px}
+.check-result{margin-top:10px;font-size:13.5px;border-radius:12px;padding:10px 12px;background:#f7fafd;border:1px solid var(--line)}
+.check-result.ok{background:var(--green-soft);border-color:#bbf7d0}
+.check-result.bad{background:var(--red-soft);border-color:#fecaca}
+.check-result ul{margin:6px 0 0;padding-left:18px}
+.review-row .acts{flex-wrap:wrap;justify-content:flex-end}
+.yt-pack{margin-top:16px;border-top:1px solid var(--line);padding-top:12px}
+.yt-pack h3{margin:0 0 6px}
+.hint.warn{color:#92400e;background:var(--amber-soft);border-radius:10px;padding:9px 11px}
+.phone img.wide{aspect-ratio:16/9}
+.light-preview-img{width:100%;max-width:360px;display:block;margin:12px auto;border-radius:14px;background:#122a60}
+.light-preview-img.wide{max-width:560px}
+#pickWarning{color:#b3261e;font-weight:700}
+#pickWarning:empty{display:none}
+input[type=file]{width:100%;border:1.5px dashed var(--line);border-radius:11px;padding:10px;background:#fff;min-height:44px}
+@media (max-width:640px){.filter-row select{min-width:100px}.review-row{flex-direction:column}.review-row .acts{margin-left:0}}

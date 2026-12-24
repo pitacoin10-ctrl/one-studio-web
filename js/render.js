@@ -27,6 +27,165 @@
   var W = 1080;
   var H = 1920;
 
+  /* ---- shared render state (2026-12-24 fixes) ----
+     W/H are the CURRENT canvas size: 1080x1920 for '9:16' (default),
+     1920x1080 for '16:9'. Every draw function reads W/H, and each
+     render/preview sets them from opts.aspect (or the canvas size)
+     before drawing, so no template hard-codes one orientation.
+     CUR carries the per-render options the draw functions need
+     (lang, channelName, tagline, photo image, explicit styles). */
+  var CUR = { lang: 'en', channelName: '', tagline: '', photoImg: null,
+              optionStyle: '', timerStyle: '' };
+  var URDU_LETTERS = ['\u0627\u0644\u0641', '\u0628', '\u062c', '\u062f']; // الف ب ج د
+  var URDU_FONT = "'Noto Nastaliq Urdu', 'Noto Naskh Arabic', serif";
+  function isUrdu() { return CUR.lang === 'ur'; }
+  function hasArabic(t) { return /[\u0600-\u06FF]/.test(String(t || '')); }
+  function fontStr(weight, size) {
+    return weight + ' ' + size + 'px ' +
+      (isUrdu() ? URDU_FONT : 'system-ui, sans-serif');
+  }
+  function letterFor(i) { return isUrdu() ? URDU_LETTERS[i] : LETTERS[i]; }
+  function alignStart(ctx) {
+    ctx.textAlign = isUrdu() ? 'right' : 'left';
+    ctx.direction = isUrdu() ? 'rtl' : 'ltr';
+  }
+  function correctLetter(q) {
+    var i = LETTERS.indexOf(q && q.correct);
+    return i >= 0 ? letterFor(i) : String((q && q.correct) || '');
+  }
+  function channelName() {
+    return (CUR.channelName || '').trim() ||
+      (isUrdu() ? '\u0645\u0646\u06cc \u06a9\u0648\u0626\u0632' : 'MONEY QUIZ'); // منی کوئز
+  }
+  function channelTagline() {
+    return (CUR.tagline || '').trim() || (isUrdu()
+      ? '\u06a9\u0631\u06cc\u0688\u0679 \u0627\u0633\u06a9\u0648\u0631  \u2022  \u0642\u0631\u0636  \u2022  \u0628\u062c\u0679'
+      : 'CREDIT SCORE  \u2022  DEBT  \u2022  BUDGETING');
+  }
+  function dimsForAspect(aspect) {
+    return aspect === '16:9' ? { width: 1920, height: 1080 }
+                             : { width: 1080, height: 1920 };
+  }
+  function isWide() { return W > H; }
+  function setDims(opts) {
+    var d = dimsForAspect(opts && opts.aspect);
+    W = d.width; H = d.height;
+    return d;
+  }
+  function setCur(opts) {
+    opts = opts || {};
+    CUR.lang = opts.lang === 'ur' ? 'ur' : 'en';
+    CUR.channelName = opts.channelName || opts.channel || '';
+    CUR.tagline = opts.tagline || opts.introTagline || '';
+    CUR.photoImg = opts._photoImg || null;
+    CUR.optionStyle = opts.optionStyle ||
+      (opts.design && (opts.design.optStyle || opts.design.optionStyle)) || '';
+    CUR.timerStyle = opts.timerStyle ||
+      (opts.design && opts.design.timerStyle) || '';
+  }
+  // Photo background: opts.photoBg is a data URL (or an Image). Loaded
+  // once before encoding so every frame draws the same cover image.
+  function ensurePhotoBg(opts) {
+    if (!opts || !opts.photoBg) return Promise.resolve(null);
+    if (opts._photoImg) return Promise.resolve(opts._photoImg);
+    if (typeof opts.photoBg !== 'string') {
+      opts._photoImg = opts.photoBg; return Promise.resolve(opts._photoImg);
+    }
+    return new Promise(function (done) {
+      var img = new Image();
+      img.onload = function () { opts._photoImg = img; done(img); };
+      img.onerror = function () { done(null); }; // bad photo = plain bg, never a failed render
+      img.src = opts.photoBg;
+    });
+  }
+  function drawPhotoBg(ctx) {
+    var img = CUR.photoImg;
+    if (!img || !img.width) return false;
+    var scale = Math.max(W / img.width, H / img.height);
+    var dw = img.width * scale, dh = img.height * scale;
+    ctx.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
+    ctx.fillStyle = 'rgba(4,10,28,0.62)'; // dark overlay keeps text readable
+    ctx.fillRect(0, 0, W, H);
+    return true;
+  }
+  // Cancel support: opts.cancelFlag may be {cancelled:true}, a
+  // function returning true, or an AbortSignal-like {aborted:true}.
+  function isCancelled(opts) {
+    var f = opts && opts.cancelFlag;
+    if (!f) return !!(opts && opts.signal && opts.signal.aborted);
+    if (typeof f === 'function') return !!f();
+    return !!(f.cancelled || f.aborted || (f._fn && f._fn()));
+  }
+  function cancelledError() {
+    var e = new Error('Render cancelled.');
+    e.code = 'RENDER_CANCELLED'; e.cancelled = true;
+    return e;
+  }
+  /* Render progress/resume state, kept in memory and exposed as
+     Render.lastRenderState. Honest limit: a canvas/WebCodecs encode
+     cannot resume across a page refresh — the encoder and its
+     samples live only in this page. What IS kept: chunked encode
+     with progress, cancel via opts.cancelFlag, and this state
+     object so the UI can show exactly where a render stopped. */
+  var lastRenderState = {
+    kind: null, status: 'idle', progress: 0, stage: '', format: null,
+    aspect: '9:16', totalSecs: 0, count: 0, startedAt: 0, updatedAt: 0,
+    error: null, canResume: false,
+    resumeNote: 'Encode state is in-memory only; a refresh loses the render (no true resume for canvas encode).'
+  };
+  var currentCancelFlag = null;
+  function beginRenderState(kind, opts, totalSecs, count) {
+    lastRenderState.kind = kind;
+    lastRenderState.status = 'rendering';
+    lastRenderState.progress = 0;
+    lastRenderState.stage = 'starting';
+    lastRenderState.format = (opts && opts.format) || 'classic';
+    lastRenderState.aspect = (opts && opts.aspect) || '9:16';
+    lastRenderState.totalSecs = totalSecs || 0;
+    lastRenderState.count = count || 0;
+    lastRenderState.startedAt = Date.now();
+    lastRenderState.updatedAt = Date.now();
+    lastRenderState.error = null;
+    if (opts && opts.cancelFlag && typeof opts.cancelFlag === 'object') {
+      currentCancelFlag = opts.cancelFlag;
+    } else {
+      currentCancelFlag = { cancelled: false, _fn: (opts && opts.cancelFlag) || null };
+      if (opts) opts.cancelFlag = currentCancelFlag;
+    }
+  }
+  function updateRenderState(progress, stage, status) {
+    if (progress != null) lastRenderState.progress = progress;
+    if (stage) lastRenderState.stage = stage;
+    if (status) lastRenderState.status = status;
+    lastRenderState.updatedAt = Date.now();
+  }
+  function reportProgress(opts, fraction, text) {
+    updateRenderState(fraction, text);
+    if (opts && opts.onProgress) opts.onProgress(fraction, text);
+  }
+  function optRadius(tpl, def) {
+    var v = tpl && tpl.fixedOptStyle;
+    if (v === 'pill' || v === 'chip') return 999;
+    if (v === 'list' || v === 'bar') return 10;
+    if (v === 'diamond') return 6;
+    if (v === 'circle') return 999;
+    return def;
+  }
+  // Badge shape variant for fixed looks: circle by default, diamond
+  // or rounded-square when the Design Studio option style asks.
+  function badgePath(ctx, tpl, cx, cy, r) {
+    var v = tpl && tpl.fixedOptStyle;
+    ctx.beginPath();
+    if (v === 'diamond') {
+      ctx.moveTo(cx, cy - r); ctx.lineTo(cx + r, cy);
+      ctx.lineTo(cx, cy + r); ctx.lineTo(cx - r, cy); ctx.closePath();
+    } else if (v === 'tile' || v === 'card' || v === 'list' || v === 'bar') {
+      roundRect(ctx, cx - r, cy - r, r * 2, r * 2, Math.round(r * 0.35));
+    } else {
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    }
+  }
+
   // Template fields (web model): bg/bg2 (background gradient),
   // card (question banner fill), ink (question text), optInk (option
   // text — the app keeps questionText and optionText separate),
@@ -299,13 +458,23 @@
   // background colour, option style and timer style chosen in the
   // Design Studio merge over the picked template. Fixed-look
   // templates (Money Quiz, KBC, ...) keep their own option style.
-  function template(name, design) {
+  function template(name, design, opts) {
     var base = TEMPLATES[name] || TEMPLATES['Default'];
-    if (!design) return base;
+    design = design || {};
+    var optStyle = (opts && opts.optionStyle) || design.optStyle || design.optionStyle || '';
+    var timerStyle = (opts && opts.timerStyle) || design.timerStyle || '';
+    if (!design.bg && !optStyle && !timerStyle) return base;
     var t = Object.assign({}, base);
     if (design.bg) { t.bg = design.bg; t.bg2 = darker(design.bg, 0.82); }
-    if (design.timerStyle) t.timerStyle = design.timerStyle;
-    if (design.optStyle && !base.look) {
+    if (timerStyle) { t.timerStyle = timerStyle; t.timerExplicit = true; }
+    if (optStyle && base.look) {
+      // Fixed look: keep its layout, but honour the chosen option
+      // style as a corner/badge variant (see optRadius/badgePath and
+      // the Money Quiz look) instead of ignoring it entirely.
+      t.fixedOptStyle = optStyle === '2x2' ? 'card' : optStyle;
+    }
+    if (optStyle && !base.look) {
+      design = Object.assign({}, design, { optStyle: optStyle });
       // Design Studio option styles (mock applied 2026-12-24):
       // 2x2/Card/Tile/Chip/Circle/Diamond read as a 2x2 grid,
       // Bar/Pill/List as one column — same as the approved mock.
@@ -393,8 +562,13 @@
   }
   function drawChannelLogo(ctx, cx, y) {
     ctx.save();
-    ctx.font = '800 40px system-ui, sans-serif';
-    var tw = ctx.measureText('MONEY QUIZ').width;
+    var word = channelName();
+    var size = 40;
+    ctx.font = fontStr(800, size);
+    while (size > 22 && ctx.measureText(word).width > W - 320) {
+      size -= 2; ctx.font = fontStr(800, size);
+    }
+    var tw = ctx.measureText(word).width;
     var w = 150 + tw + 34, h = 78, x = cx - w / 2;
     ctx.fillStyle = 'rgba(8,20,48,0.88)';
     roundRect(ctx, x, y, w, h, h / 2); ctx.fill();
@@ -409,24 +583,38 @@
     ctx.beginPath(); ctx.moveTo(x + 112, y + 30); ctx.lineTo(x + 132, y + 16); ctx.stroke();
     ctx.fillStyle = '#ffffff';
     ctx.beginPath(); ctx.moveTo(x + 132, y + 16); ctx.lineTo(x + 116, y + 17); ctx.lineTo(x + 125, y + 31); ctx.closePath(); ctx.fill();
-    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-    var tx = x + 150, word = 'MONEY QUIZ';
-    for (var j = 0; j < word.length; j++) {
-      ctx.fillStyle = j >= 6 ? '#f5b731' : '#ffffff';
-      ctx.fillText(word[j], tx, y + h / 2 + 2);
-      tx += ctx.measureText(word[j]).width;
+    ctx.textBaseline = 'middle';
+    if (hasArabic(word)) {
+      // Urdu joins its letters: draw the whole word, never per-letter.
+      ctx.direction = 'rtl'; ctx.textAlign = 'left'; ctx.fillStyle = '#ffffff';
+      ctx.fillText(word, x + 150, y + h / 2 + 2);
+    } else {
+      ctx.textAlign = 'left';
+      var tx = x + 150, split = word.lastIndexOf(' ') + 1;
+      for (var j = 0; j < word.length; j++) {
+        ctx.fillStyle = split > 0 && j >= split ? '#f5b731' : '#ffffff';
+        ctx.fillText(word[j], tx, y + h / 2 + 2);
+        tx += ctx.measureText(word[j]).width;
+      }
     }
     ctx.restore();
   }
   function drawIntroFrame(ctx, t, tagline) {
+    // tagline may be a string (old callers) or an opts object.
+    if (tagline && typeof tagline === 'object') setCur(tagline);
+    else if (tagline) CUR.tagline = tagline;
+    var wide = isWide();
+    var cyMid = wide ? H / 2 : 860;           // chart baseline
+    var nameY = wide ? H / 2 + 170 : 1030;
     var grad = ctx.createLinearGradient(0, 0, 0, H);
     grad.addColorStop(0, '#14326e'); grad.addColorStop(1, '#0a3a34');
     ctx.fillStyle = grad; ctx.fillRect(0, 0, W, H);
-    var glow = ctx.createRadialGradient(W / 2, 620, 60, W / 2, 620, 780);
+    drawPhotoBg(ctx);
+    var glow = ctx.createRadialGradient(W / 2, cyMid - 240, 60, W / 2, cyMid - 240, 780);
     glow.addColorStop(0, 'rgba(56,110,220,0.55)'); glow.addColorStop(1, 'rgba(56,110,220,0)');
-    ctx.fillStyle = glow; ctx.fillRect(0, 0, W, 1400);
-    // Rising chart bars + arrow (Style 3).
-    var heights = [150, 255, 380], cols = ['#f5b731', '#22c55e', '#93c5fd'], baseY = 860;
+    ctx.fillStyle = glow; ctx.fillRect(0, 0, W, Math.min(H, cyMid + 540));
+    var heights = wide ? [110, 185, 275] : [150, 255, 380];
+    var cols = ['#f5b731', '#22c55e', '#93c5fd'], baseY = cyMid;
     for (var i = 0; i < 3; i++) {
       var pr = easeOut((t - i * 0.18) / 0.9);
       var bh = Math.max(12, heights[i] * pr), bx = W / 2 - 190 + i * 142;
@@ -437,7 +625,7 @@
     ctx.beginPath(); ctx.moveTo(W / 2 - 245, baseY + 6); ctx.lineTo(W / 2 + 275, baseY + 6); ctx.stroke();
     var ap = easeOut((t - 0.85) / 0.7);
     if (ap > 0) {
-      var x0 = W / 2 - 220, y0 = 790, x1 = x0 + 490 * ap, y1 = y0 - 300 * ap;
+      var x0 = W / 2 - 220, y0 = baseY - 70, x1 = x0 + 490 * ap, y1 = y0 - (wide ? 215 : 300) * ap;
       ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 12; ctx.lineCap = 'round';
       ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
       if (ap > 0.85) {
@@ -445,36 +633,51 @@
         ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x1 - 56, y1 + 4); ctx.lineTo(x1 - 14, y1 + 50); ctx.closePath(); ctx.fill();
       }
     }
-    // Channel name, letter by letter.
-    ctx.font = '800 118px system-ui, sans-serif';
-    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
-    var word = 'MONEY QUIZ', total = 0, widths = [];
-    for (var k = 0; k < word.length; k++) { widths.push(ctx.measureText(word[k]).width + 8); total += widths[k]; }
-    var x = (W - total) / 2;
-    for (var m = 0; m < word.length; m++) {
-      var lp = backOut((t - 1.0 - m * 0.07) / 0.55);
-      if (lp > 0.01) {
-        ctx.globalAlpha = clamp01(lp);
-        ctx.fillStyle = m >= 6 ? '#f5b731' : '#ffffff';
-        ctx.fillText(word[m], x, 1030 + (1 - lp) * 70);
-        ctx.globalAlpha = 1;
-      }
-      x += widths[m];
+    // Channel name. Urdu is drawn whole (letters join); Latin names
+    // keep the letter-by-letter rise, sized to fit the canvas.
+    var word = channelName();
+    var size = wide ? 96 : 118;
+    ctx.font = fontStr(800, size);
+    while (size > 40 && ctx.measureText(word).width + word.length * 8 > W - 120) {
+      size -= 6; ctx.font = fontStr(800, size);
     }
-    // Tagline + green rule.
+    ctx.textBaseline = 'alphabetic';
+    if (hasArabic(word)) {
+      var np = backOut((t - 1.0) / 0.7);
+      if (np > 0.01) {
+        ctx.save(); ctx.direction = 'rtl'; ctx.textAlign = 'center';
+        ctx.globalAlpha = clamp01(np); ctx.fillStyle = '#ffffff';
+        ctx.fillText(word, W / 2, nameY + (1 - np) * 70);
+        ctx.restore();
+      }
+    } else {
+      ctx.textAlign = 'left';
+      var total = 0, widths = [], split = word.lastIndexOf(' ') + 1;
+      for (var k = 0; k < word.length; k++) { widths.push(ctx.measureText(word[k]).width + 8); total += widths[k]; }
+      var x = (W - total) / 2;
+      for (var m = 0; m < word.length; m++) {
+        var lp = backOut((t - 1.0 - m * 0.07) / 0.55);
+        if (lp > 0.01) {
+          ctx.globalAlpha = clamp01(lp);
+          ctx.fillStyle = split > 0 && m >= split ? '#f5b731' : '#ffffff';
+          ctx.fillText(word[m], x, nameY + (1 - lp) * 70);
+          ctx.globalAlpha = 1;
+        }
+        x += widths[m];
+      }
+    }
     var tp = easeOut((t - 1.9) / 0.7);
     if (tp > 0) {
-      var lw = 700 * easeOut((t - 1.65) / 0.8);
+      var lw = Math.min(700, W - 240) * easeOut((t - 1.65) / 0.8);
       ctx.fillStyle = 'rgba(34,197,94,' + (0.9 * tp) + ')';
-      roundRect(ctx, W / 2 - lw / 2, 1078, lw, 8, 4); ctx.fill();
-      ctx.globalAlpha = tp;
-      ctx.fillStyle = '#c9d4f5';
-      ctx.font = '700 42px system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(tagline || 'CREDIT SCORE  \u2022  DEBT  \u2022  BUDGETING', W / 2, 1160 + (1 - tp) * 24);
-      ctx.globalAlpha = 1;
+      roundRect(ctx, W / 2 - lw / 2, nameY + 48, lw, 8, 4); ctx.fill();
+      ctx.save();
+      ctx.globalAlpha = tp; ctx.fillStyle = '#c9d4f5';
+      ctx.font = fontStr(700, 42); ctx.textAlign = 'center';
+      if (isUrdu()) ctx.direction = 'rtl';
+      ctx.fillText(channelTagline(), W / 2, nameY + 130 + (1 - tp) * 24);
+      ctx.restore();
     }
-    // Shine sweep.
     var sp = clamp01((t - 2.3) / 1.1);
     if (sp > 0 && sp < 1) {
       var sx = -500 + (W + 700) * sp;
@@ -523,6 +726,7 @@
   }
 
   function drawBackground(ctx, tpl) {
+    if (drawPhotoBg(ctx)) return;
     var grad;
     switch (tpl.bgStyle || 'gradient') {
       case 'flat':
@@ -610,21 +814,34 @@
   }
 
   function drawTopBar(ctx, tpl, state) {
+    var y = isWide() ? 64 : 96;
     ctx.fillStyle = tpl.muted;
-    ctx.font = '600 34px system-ui, sans-serif';
-    ctx.textAlign = 'left';
+    ctx.font = fontStr(600, isWide() ? 30 : 34);
     ctx.textBaseline = 'alphabetic';
-    ctx.fillText(state.topic || 'One Studio', 64, 96);
-    ctx.textAlign = 'right';
-    ctx.fillText('Question ' + (state.index + 1) + ' of ' + state.total, W - 64, 96);
+    ctx.save();
+    if (isUrdu()) {
+      ctx.direction = 'rtl'; ctx.textAlign = 'right';
+      ctx.fillText(state.topic || channelName(), W - 64, y);
+      ctx.textAlign = 'left'; ctx.direction = 'rtl';
+      ctx.fillText('\u0633\u0648\u0627\u0644 ' + (state.index + 1) + ' / ' + state.total, 64, y);
+    } else {
+      ctx.textAlign = 'left';
+      ctx.fillText(state.topic || 'One Studio', 64, y);
+      ctx.textAlign = 'right';
+      ctx.fillText('Question ' + (state.index + 1) + ' of ' + state.total, W - 64, y);
+    }
+    ctx.restore();
   }
 
   function drawProgress(ctx, tpl, state) {
+    var y = isWide() ? 84 : 128;
     ctx.fillStyle = tpl.optionBorder;
-    roundRect(ctx, 64, 128, W - 128, 12, 6);
+    roundRect(ctx, 64, y, W - 128, 12, 6);
     ctx.fill();
     ctx.fillStyle = tpl.bar;
-    roundRect(ctx, 64, 128, (W - 128) * ((state.index + (state.phase === 'answer' ? 1 : 0)) / state.total), 12, 6);
+    var frac = (state.index + (state.phase === 'answer' ? 1 : 0)) / state.total;
+    if (isUrdu()) roundRect(ctx, W - 64 - (W - 128) * frac, y, (W - 128) * frac, 12, 6);
+    else roundRect(ctx, 64, y, (W - 128) * frac, 12, 6);
     ctx.fill();
   }
 
@@ -633,11 +850,13 @@
   function drawQuestion(ctx, tpl, state) {
     var q = state.question;
     var cardX = 56, cardW = W - 112;
-    ctx.font = '700 62px system-ui, sans-serif';
+    var wide = isWide(), LH = wide ? 60 : 78;
+    ctx.font = fontStr(700, wide ? 48 : 62);
     var qLines = wrapText(ctx, q.question, cardW - 96);
-    var cardY = 190;
-    var cardH = 120 + qLines.length * 78;
-    ctx.textAlign = 'left';
+    var cardY = wide ? 120 : 190;
+    var cardH = (wide ? 84 : 120) + qLines.length * LH;
+    ctx.direction = isUrdu() ? 'rtl' : 'ltr';
+    ctx.textAlign = isUrdu() ? 'right' : 'left';
     ctx.textBaseline = 'alphabetic';
     switch (tpl.qStyle || 'bar') {
       case 'pill':
@@ -647,9 +866,9 @@
         ctx.fillStyle = tpl.ink;
         ctx.textAlign = 'center';
         qLines.forEach(function (line, i) {
-          ctx.fillText(line, W / 2, cardY + 100 + i * 78);
+          ctx.fillText(line, W / 2, cardY + (wide ? 68 : 100) + i * LH);
         });
-        ctx.textAlign = 'left';
+        ctx.textAlign = isUrdu() ? 'right' : 'left';
         return cardY + cardH;
       case 'bubble':
         ctx.fillStyle = '#ffffff';
@@ -657,7 +876,7 @@
         ctx.fill();
         ctx.fillStyle = tpl.ink;
         qLines.forEach(function (line, i) {
-          ctx.fillText(line, cardX + 48, cardY + 100 + i * 78);
+          ctx.fillText(line, isUrdu() ? cardX + cardW - 48 : cardX + 48, cardY + (wide ? 68 : 100) + i * LH);
         });
         return cardY + cardH + 34;
       case 'card':
@@ -674,7 +893,7 @@
         ctx.fillRect(cardX + 4, cardY + 4, cardW - 8, 14);
         ctx.fillStyle = tpl.ink;
         qLines.forEach(function (line, i) {
-          ctx.fillText(line, cardX + 48, cardY + 114 + i * 78);
+          ctx.fillText(line, isUrdu() ? cardX + cardW - 48 : cardX + 48, cardY + (wide ? 78 : 114) + i * LH);
         });
         return cardY + cardH + 14;
       case 'ribbon': {
@@ -700,9 +919,9 @@
         ctx.fillStyle = tpl.ink;
         ctx.textAlign = 'center';
         qLines.forEach(function (line, i) {
-          ctx.fillText(line, W / 2, cardY + 100 + i * 78);
+          ctx.fillText(line, W / 2, cardY + (wide ? 68 : 100) + i * LH);
         });
-        ctx.textAlign = 'left';
+        ctx.textAlign = isUrdu() ? 'right' : 'left';
         return cardY + cardH;
       }
       case 'diamond':
@@ -715,16 +934,16 @@
         ctx.fillStyle = tpl.ink;
         ctx.textAlign = 'center';
         qLines.forEach(function (line, i) {
-          ctx.fillText(line, W / 2, cardY + 100 + i * 78);
+          ctx.fillText(line, W / 2, cardY + (wide ? 68 : 100) + i * LH);
         });
-        ctx.textAlign = 'left';
+        ctx.textAlign = isUrdu() ? 'right' : 'left';
         return cardY + cardH;
       case 'plain': {
         ctx.fillStyle = tpl.ink;
         qLines.forEach(function (line, i) {
-          ctx.fillText(line, cardX + 48, cardY + 60 + i * 78);
+          ctx.fillText(line, isUrdu() ? cardX + cardW - 48 : cardX + 48, cardY + 60 + i * LH);
         });
-        var plainH = 60 + qLines.length * 78;
+        var plainH = 60 + qLines.length * LH;
         ctx.fillStyle = tpl.accent;
         ctx.fillRect(cardX + 48, cardY + plainH + 10, 200, 8);
         return cardY + plainH + 30;
@@ -736,7 +955,7 @@
         ctx.stroke();
         ctx.fillStyle = tpl.ink;
         qLines.forEach(function (line, i) {
-          ctx.fillText(line, cardX + 48, cardY + 100 + i * 78);
+          ctx.fillText(line, isUrdu() ? cardX + cardW - 48 : cardX + 48, cardY + (wide ? 68 : 100) + i * LH);
         });
         return cardY + cardH;
       default: // bar — the v1 question card, unchanged
@@ -751,7 +970,7 @@
         ctx.shadowOffsetY = 0;
         ctx.fillStyle = tpl.ink;
         qLines.forEach(function (line, i) {
-          ctx.fillText(line, cardX + 48, cardY + 100 + i * 78);
+          ctx.fillText(line, isUrdu() ? cardX + cardW - 48 : cardX + 48, cardY + (wide ? 68 : 100) + i * LH);
         });
         return cardY + cardH;
     }
@@ -766,25 +985,27 @@
     if (tpl.optStyle === 'tile' || tpl.optStyle === 'circle') layout = 'grid';
     var rects = [];
     var i, x, y;
+    var topGap = isWide() ? 28 : 48;
     if (layout === 'grid') {
-      var gw = (cardW - 28) / 2, gh = 300, gg = 28;
+      var gw = (cardW - 28) / 2, gh = isWide() ? 205 : 300, gg = 28;
       for (i = 0; i < 4; i++) {
         x = cardX + (i % 2) * (gw + gg);
-        y = qBottom + 48 + Math.floor(i / 2) * (gh + gg);
+        y = qBottom + topGap + Math.floor(i / 2) * (gh + gg);
         rects.push({ x: x, y: y, w: gw, h: gh });
       }
     } else if (layout === 'row') {
-      var rw = (cardW - 3 * 20) / 4, rh = 420;
+      var rw = (cardW - 3 * 20) / 4, rh = isWide() ? 280 : 420;
       for (i = 0; i < 4; i++) {
         x = cardX + i * (rw + 20);
-        y = qBottom + 48;
+        y = qBottom + topGap;
         rects.push({ x: x, y: y, w: rw, h: rh });
       }
     } else { // stack
-      var sh = tpl.optStyle === 'chip' ? 110 : 148;
-      var sg = tpl.optStyle === 'chip' ? 20 : 28;
+      var sh = isWide() ? (tpl.optStyle === 'chip' ? 76 : 94)
+                        : (tpl.optStyle === 'chip' ? 110 : 148);
+      var sg = isWide() ? 14 : (tpl.optStyle === 'chip' ? 20 : 28);
       for (i = 0; i < 4; i++) {
-        rects.push({ x: cardX, y: qBottom + 48 + i * (sh + sg), w: cardW, h: sh });
+        rects.push({ x: cardX, y: qBottom + topGap + i * (sh + sg), w: cardW, h: sh });
       }
     }
     return rects;
@@ -825,13 +1046,13 @@
     ctx.arc(r.x + r.w / 2, r.y + 62, 40, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = badgeText;
-    ctx.font = '800 48px system-ui, sans-serif';
+    ctx.font = fontStr(800, 48);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(LETTERS[i], r.x + r.w / 2, r.y + 64);
+    ctx.fillText(letterFor(i), r.x + r.w / 2, r.y + 64);
     ctx.textBaseline = 'alphabetic';
     ctx.fillStyle = textColor;
-    ctx.font = '600 44px system-ui, sans-serif';
+    ctx.font = fontStr(600, 44);
     var oLines = wrapText(ctx, opt, r.w - 32);
     var startY = r.y + 150;
     oLines.slice(0, 5).forEach(function (line, li) {
@@ -862,11 +1083,11 @@
       ctx.fill();
       ctx.globalAlpha = 1;
       ctx.fillStyle = state.phase === 'answer' && isCorrect ? '#ffffff' : (tpl.accentInk || '#ffffff');
-      ctx.font = '800 72px system-ui, sans-serif';
+      ctx.font = fontStr(800, 72);
       ctx.textAlign = 'center';
-      ctx.fillText(LETTERS[i], cx, cy - 8);
+      ctx.fillText(letterFor(i), cx, cy - 8);
       ctx.fillStyle = textColor;
-      ctx.font = '600 44px system-ui, sans-serif';
+      ctx.font = fontStr(600, 44);
       var cLines = wrapText(ctx, opt, rad * 1.5);
       var cStartY = cy + 52;
       cLines.slice(0, 3).forEach(function (line, li) {
@@ -890,13 +1111,13 @@
       ctx.arc(r.x + r.w / 2, r.y + 76, 44, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = badgeTextT;
-      ctx.font = '800 52px system-ui, sans-serif';
+      ctx.font = fontStr(800, 52);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(LETTERS[i], r.x + r.w / 2, r.y + 78);
+      ctx.fillText(letterFor(i), r.x + r.w / 2, r.y + 78);
       ctx.textBaseline = 'alphabetic';
       ctx.fillStyle = textColor;
-      ctx.font = '600 52px system-ui, sans-serif';
+      ctx.font = fontStr(600, 52);
       var tLines = wrapText(ctx, opt, r.w - 48);
       var tStartY = r.y + 168;
       tLines.slice(0, 3).forEach(function (line, li) {
@@ -934,87 +1155,116 @@
     var badgeFill = state.phase === 'answer' && isCorrect ? '#ffffff' : tpl.accent;
     var badgeText = state.phase === 'answer' && isCorrect ? tpl.correct : (tpl.accentInk || '#ffffff');
     var badgeR = style === 'chip' ? 34 : 44;
-    var badgeX = r.x + (style === 'list' ? 76 : 74);
+    var badgeX = isUrdu() ? r.x + r.w - 74 : r.x + (style === 'list' ? 76 : 74);
     ctx.fillStyle = badgeFill;
     ctx.beginPath();
     ctx.arc(badgeX, r.y + r.h / 2, badgeR, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = badgeText;
-    ctx.font = '800 52px system-ui, sans-serif';
+    ctx.font = fontStr(800, 52);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(LETTERS[i], badgeX, r.y + r.h / 2 + 2);
+    ctx.fillText(letterFor(i), badgeX, r.y + r.h / 2 + 2);
     ctx.textBaseline = 'alphabetic';
     ctx.fillStyle = textColor;
-    ctx.font = '600 54px system-ui, sans-serif';
-    ctx.textAlign = 'left';
-    var textX = r.x + (style === 'list' ? 150 : 150);
+    ctx.font = fontStr(600, isWide() ? 44 : 54);
+    ctx.direction = isUrdu() ? 'rtl' : 'ltr';
+    ctx.textAlign = isUrdu() ? 'right' : 'left';
+    var textX = isUrdu() ? r.x + r.w - 150 : r.x + 150;
     var oLines = wrapText(ctx, opt, r.w - 220);
-    var startY = r.y + r.h / 2 - ((oLines.length - 1) * 32);
+    var oLH = isWide() ? 52 : 64;
+    var startY = r.y + r.h / 2 - ((oLines.length - 1) * oLH / 2) + (isWide() ? 15 : 18);
     oLines.forEach(function (line, li) {
-      ctx.fillText(line, textX, startY + li * 64);
+      ctx.fillText(line, textX, startY + li * oLH);
     });
+    ctx.direction = 'ltr';
   }
 
   // Countdown phase: RING keeps the v1 ring overlay; BAR draws the
   // app's thin bottom timer bar instead.
   function drawTimer(ctx, tpl, state) {
     if (state.phase !== 'countdown') return;
+    var wide = isWide();
     if (tpl.timerStyle === 'number') {
-      // Sirf bara number — na ring, na bar (Design Studio mock).
       ctx.fillStyle = tpl.ink;
-      ctx.font = '900 150px system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(String(Math.ceil(state.countdownLeft)), W / 2, H - 260);
+      ctx.font = fontStr(900, wide ? 92 : 150);
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(String(Math.ceil(state.countdownLeft)), W / 2, H - (wide ? 92 : 260));
       ctx.textBaseline = 'alphabetic';
       return;
     }
     if ((tpl.timerStyle || 'ring') === 'bar') {
+      var by = H - (wide ? 58 : 150);
       ctx.fillStyle = tpl.optionBorder && tpl.optionBorder !== 'transparent' ? tpl.optionBorder : 'rgba(0,0,0,0.25)';
-      roundRect(ctx, 64, H - 150, W - 128, 18, 9);
-      ctx.fill();
+      roundRect(ctx, 64, by, W - 128, 18, 9); ctx.fill();
       ctx.fillStyle = '#2FBF71';
-      roundRect(ctx, 64, H - 150, (W - 128) * (state.countdownLeft / Math.max(1, state.countdownTotal)), 18, 9);
-      ctx.fill();
+      var bw = (W - 128) * (state.countdownLeft / Math.max(1, state.countdownTotal));
+      roundRect(ctx, isUrdu() ? W - 64 - bw : 64, by, bw, 18, 9); ctx.fill();
       return;
     }
-    var cx = W / 2, cy = H - 260;
+    var cx = W / 2, cy = H - (wide ? 112 : 260), rr = wide ? 78 : 110;
     ctx.fillStyle = tpl.card;
+    ctx.beginPath(); ctx.arc(cx, cy, rr, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = tpl.accent; ctx.lineWidth = 10;
     ctx.beginPath();
-    ctx.arc(cx, cy, 110, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = tpl.accent;
-    ctx.lineWidth = 10;
-    ctx.beginPath();
-    ctx.arc(cx, cy, 110, -Math.PI / 2,
+    ctx.arc(cx, cy, rr, -Math.PI / 2,
       -Math.PI / 2 + Math.PI * 2 * (state.countdownLeft / Math.max(1, state.countdownTotal)));
     ctx.stroke();
     ctx.fillStyle = tpl.ink;
-    ctx.font = '800 110px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
+    ctx.font = fontStr(800, wide ? 76 : 110);
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(String(Math.ceil(state.countdownLeft)), cx, cy + 4);
     ctx.textBaseline = 'alphabetic';
   }
 
   function drawAnswerLabel(ctx, tpl, state) {
     if (state.phase !== 'answer') return;
+    ctx.save();
     ctx.fillStyle = tpl.accent;
-    ctx.font = '800 44px system-ui, sans-serif';
+    ctx.font = fontStr(800, isWide() ? 40 : 44);
     ctx.textAlign = 'center';
-    ctx.fillText('Correct answer: ' + state.question.correct, W / 2, H - 180);
+    if (isUrdu()) ctx.direction = 'rtl';
+    ctx.fillText(isUrdu()
+      ? '\u0635\u062d\u06cc\u062d \u062c\u0648\u0627\u0628 \u06c1\u06d2: ' + correctLetter(state.question)
+      : 'Correct answer: ' + state.question.correct,
+      W / 2, H - (isWide() ? 56 : 180));
+    ctx.restore();
   }
 
   function drawFooter(ctx, tpl, state) {
+    if (isWide()) return; // 16:9: keep the frame for question+options+timer
     ctx.fillStyle = tpl.muted;
-    ctx.font = '500 28px system-ui, sans-serif';
+    ctx.font = fontStr(500, 28);
     ctx.textAlign = 'center';
-    ctx.fillText('One Studio Web · free, in your browser', W / 2, H - 64);
+    ctx.fillText(isUrdu() ? channelName() : 'One Studio Web \u00b7 free, in your browser', W / 2, H - 64);
   }
 
+  function displayQuestion(q) {
+    if (!q) return q;
+    if (isUrdu() && (q.questionUr || q.optionsUr)) {
+      return Object.assign({}, q, {
+        question: q.questionUr || q.question,
+        options: q.optionsUr || q.options
+      });
+    }
+    return q;
+  }
   function drawFrame(ctx, tpl, state) {
-    if (tpl.look) { drawLookFrame(ctx, tpl, state); drawChannelLogo(ctx, W / 2, 22); return; }
+    if (ctx.canvas && ctx.canvas.width) { W = ctx.canvas.width; H = ctx.canvas.height; }
+    state = Object.assign({}, state, { question: displayQuestion(state.question) });
+    if (state.lang) CUR.lang = state.lang === 'ur' ? 'ur' : 'en';
+    if (state.channelName || state.channel) CUR.channelName = state.channelName || state.channel;
+    if (state.tagline) CUR.tagline = state.tagline;
+    if (state.photoImg) CUR.photoImg = state.photoImg;
+    ctx.save();
+    ctx.direction = isUrdu() ? 'rtl' : 'ltr';
+    if (tpl.look) {
+      drawLookFrame(ctx, tpl, state);
+      ctx.restore(); ctx.save();
+      drawChannelLogo(ctx, W / 2, isWide() ? 12 : 22);
+      ctx.restore();
+      return;
+    }
     drawBackground(ctx, tpl);
     drawTopBar(ctx, tpl, state);
     drawProgress(ctx, tpl, state);
@@ -1023,7 +1273,8 @@
     drawTimer(ctx, tpl, state);
     drawAnswerLabel(ctx, tpl, state);
     drawFooter(ctx, tpl, state);
-    drawChannelLogo(ctx, W / 2, 22);
+    drawChannelLogo(ctx, W / 2, isWide() ? 12 : 22);
+    ctx.restore();
   }
 
   /* ---------- fixed looks (app TemplateLayout, fixed colours) ---------- */
@@ -1034,6 +1285,27 @@
   }
 
   function drawLookFrame(ctx, tpl, state) {
+    if (isWide() && tpl.look !== 'moneyquiz') {
+      // Fixed looks are composed for 1080x1920. At 16:9 they are
+      // drawn at their true proportions, centred on a full-frame
+      // background (photo bg if set) — never stretched, never
+      // overflowing. Money Quiz + generic templates have a real
+      // 1920x1080 layout instead.
+      var fullW = W, fullH = H;
+      drawBackground(ctx, tpl);
+      var scale = fullH / 1920;
+      ctx.save();
+      ctx.translate((fullW - 1080 * scale) / 2, 0);
+      ctx.scale(scale, scale);
+      W = 1080; H = 1920;
+      drawLookFrameInner(ctx, tpl, state);
+      W = fullW; H = fullH;
+      ctx.restore();
+      return;
+    }
+    drawLookFrameInner(ctx, tpl, state);
+  }
+  function drawLookFrameInner(ctx, tpl, state) {
     switch (tpl.look) {
       case 'bubble': drawBubbleLook(ctx, tpl, state); break;
       case 'kbc': drawKbcLook(ctx, tpl, state); break;
@@ -1047,14 +1319,17 @@
     }
   }
 
-
   // Money Quiz look: approved sample design in the web renderer.
   function drawMoneyQuizLook(ctx, tpl, state) {
     var q = state.question;
+    var wide = isWide();
     var ACCENTS = ['#3b82f6', '#a855f7', '#f59e0b', '#ec4899'];
     // Static background cached once: redrawing gradient+dots every
     // frame starves the audio clock on weak CPUs and breaks sync.
-    if (!drawMoneyQuizLook.bgCache) {
+    var bgKey = W + 'x' + H + (CUR.photoImg
+      ? ':photo:' + String(CUR.photoImg.src || '').length + ':' +
+        String(CUR.photoImg.src || '').slice(-24) : '');
+    if (drawMoneyQuizLook.bgKey !== bgKey) {
       var bc = document.createElement('canvas'); bc.width = W; bc.height = H;
       var b = bc.getContext('2d');
       var grad = b.createLinearGradient(0, 0, 0, H);
@@ -1072,25 +1347,35 @@
         b.beginPath(); b.moveTo(c[0] + c[2] * 54, c[1]); b.lineTo(c[0], c[1]);
         b.lineTo(c[0], c[1] + c[3] * 54); b.stroke();
       });
+      if (CUR.photoImg) { var keepW = W, keepH = H; drawPhotoBg(b); }
       drawMoneyQuizLook.bgCache = bc;
+      drawMoneyQuizLook.bgKey = bgKey;
     }
     ctx.drawImage(drawMoneyQuizLook.bgCache, 0, 0);
     // Gold QUESTION pill (logo pill is drawn above by drawFrame).
-    var pill = 'QUESTION ' + (state.index + 1) + ' OF ' + state.total;
-    ctx.font = '800 40px system-ui, sans-serif';
+    var pill = isUrdu()
+      ? '\u0633\u0648\u0627\u0644 ' + (state.index + 1) + ' / ' + state.total
+      : 'QUESTION ' + (state.index + 1) + ' OF ' + state.total;
+    var pillY = wide ? 104 : 126, pillH = wide ? 60 : 72;
+    ctx.font = fontStr(800, wide ? 34 : 40);
     var pw = ctx.measureText(pill).width + 72;
     ctx.fillStyle = '#f5b731';
-    roundRect(ctx, (W - pw) / 2, 126, pw, 72, 36); ctx.fill();
+    roundRect(ctx, (W - pw) / 2, pillY, pw, pillH, pillH / 2); ctx.fill();
     ctx.fillStyle = '#1e1804'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(pill, W / 2, 164);
+    if (isUrdu()) ctx.direction = 'rtl';
+    ctx.fillText(pill, W / 2, pillY + pillH / 2 + 2);
+    ctx.direction = 'ltr';
     // Progress bar.
-    ctx.fillStyle = '#33456e'; roundRect(ctx, 90, 224, W - 180, 14, 7); ctx.fill();
+    var progY = wide ? 180 : 224;
+    ctx.fillStyle = '#33456e'; roundRect(ctx, 90, progY, W - 180, 14, 7); ctx.fill();
     var prog = (state.index + (state.phase === 'answer' ? 1 : 0.5)) / Math.max(1, state.total);
-    ctx.fillStyle = '#22c55e'; roundRect(ctx, 90, 224, (W - 180) * prog, 14, 7); ctx.fill();
+    ctx.fillStyle = '#22c55e';
+    roundRect(ctx, isUrdu() ? W - 90 - (W - 180) * prog : 90, progY, (W - 180) * prog, 14, 7); ctx.fill();
     // Glass question card.
-    ctx.font = '700 56px system-ui, sans-serif';
+    ctx.font = fontStr(700, wide ? 48 : 56);
+    var qLH = wide ? 62 : 72;
     var qLines = wrapText(ctx, q.question, W - 220);
-    var cardY = 272, cardH = 64 + qLines.length * 72;
+    var cardY = wide ? 212 : 272, cardH = (wide ? 48 : 64) + qLines.length * qLH;
     ctx.save();
     ctx.shadowColor = 'rgba(0,0,0,0.45)'; ctx.shadowBlur = 28; ctx.shadowOffsetY = 10;
     var cg = ctx.createLinearGradient(0, cardY, 0, cardY + cardH);
@@ -1100,9 +1385,12 @@
     ctx.strokeStyle = 'rgba(147,197,253,0.6)'; ctx.lineWidth = 3;
     roundRect(ctx, 64, cardY, W - 128, cardH, 32); ctx.stroke();
     ctx.fillStyle = '#ffffff'; ctx.textBaseline = 'alphabetic';
-    qLines.forEach(function (line, i) { ctx.fillText(line, W / 2, cardY + 78 + i * 72); });
+    if (isUrdu()) ctx.direction = 'rtl';
+    qLines.forEach(function (line, i) { ctx.fillText(line, W / 2, cardY + (wide ? 62 : 78) + i * qLH); });
+    ctx.direction = 'ltr';
     // Attractive 2x2 option cards.
-    var oy = cardY + cardH + 44, ow = (W - 128 - 32) / 2, oh = 330;
+    var oy = cardY + cardH + (wide ? 30 : 44), ow = (W - 128 - 32) / 2, oh = wide ? 238 : 330;
+    var oRad = Math.min(optRadius(tpl, 30), oh / 2);
     q.options.forEach(function (opt, i) {
       var x = 64 + (i % 2) * (ow + 32), y = oy + Math.floor(i / 2) * (oh + 32);
       var isCorrect = state.phase === 'answer' && LETTERS[i] === q.correct;
@@ -1114,36 +1402,40 @@
       if (isCorrect) { og.addColorStop(0, '#22c55e'); og.addColorStop(1, '#15803d'); }
       else if (isDim) { og.addColorStop(0, '#1e2948'); og.addColorStop(1, '#141e3a'); }
       else { og.addColorStop(0, '#ffffff'); og.addColorStop(1, '#dbe4f8'); }
-      ctx.fillStyle = og; roundRect(ctx, x, y, ow, oh, 30); ctx.fill();
+      ctx.fillStyle = og; roundRect(ctx, x, y, ow, oh, oRad); ctx.fill();
       ctx.restore();
       if (!isCorrect) {
         ctx.strokeStyle = isDim ? 'rgba(90,105,150,0.6)' : ACCENTS[i]; ctx.lineWidth = 5;
-        roundRect(ctx, x, y, ow, oh, 30); ctx.stroke();
+        roundRect(ctx, x, y, ow, oh, oRad); ctx.stroke();
       }
       // Accent stripe.
       ctx.fillStyle = isCorrect ? '#ffffff' : (isDim ? '#5a6996' : ACCENTS[i]);
-      ctx.save(); roundRect(ctx, x, y, ow, oh, 30); ctx.clip();
-      ctx.fillRect(x, y, 22, oh); ctx.restore();
+      ctx.save(); roundRect(ctx, x, y, ow, oh, oRad); ctx.clip();
+      ctx.fillRect(isUrdu() ? x + ow - 22 : x, y, 22, oh); ctx.restore();
       // Round letter badge, gradient.
-      var bx = x + ow / 2, by = y + 78, br = 46;
+      var bx = x + ow / 2, by = y + (wide ? 60 : 78), br = wide ? 40 : 46;
       var bg2 = ctx.createLinearGradient(0, by - br, 0, by + br);
       if (isCorrect) { bg2.addColorStop(0, '#ffffff'); bg2.addColorStop(1, '#d1fae5'); }
       else if (isDim) { bg2.addColorStop(0, '#475578'); bg2.addColorStop(1, '#33415f'); }
       else { bg2.addColorStop(0, lighter(ACCENTS[i], 0.25)); bg2.addColorStop(1, darker(ACCENTS[i], 0.65)); }
       ctx.fillStyle = bg2;
-      ctx.beginPath(); ctx.arc(bx, by, br, 0, Math.PI * 2); ctx.fill();
+      badgePath(ctx, tpl, bx, by, br); ctx.fill();
       ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.arc(bx, by, br, 0, Math.PI * 2); ctx.stroke();
+      badgePath(ctx, tpl, bx, by, br); ctx.stroke();
       ctx.fillStyle = isCorrect ? '#15803d' : '#ffffff';
-      ctx.font = '800 52px system-ui, sans-serif'; ctx.textBaseline = 'middle';
-      ctx.fillText(LETTERS[i], bx, by + 3);
+      ctx.font = fontStr(800, isUrdu() ? 40 : 52); ctx.textBaseline = 'middle';
+      if (isUrdu()) ctx.direction = 'rtl';
+      ctx.fillText(letterFor(i), bx, by + 3);
+      ctx.direction = 'ltr';
       // Option text.
       ctx.fillStyle = isCorrect ? '#ffffff' : (isDim ? '#94a3c4' : '#141c36');
-      ctx.font = '700 46px system-ui, sans-serif';
-      var lines = wrapText(ctx, opt, ow - 72).slice(0, 4);
+      ctx.font = fontStr(700, wide ? 40 : 46);
+      var lines = wrapText(ctx, opt, ow - 72).slice(0, wide ? 3 : 4);
+      if (isUrdu()) ctx.direction = 'rtl';
       lines.forEach(function (line, li) {
-        ctx.fillText(line, bx, y + 178 + li * 58);
+        ctx.fillText(line, bx, y + (wide ? 140 : 178) + li * (wide ? 50 : 58));
       });
+      ctx.direction = 'ltr';
       ctx.textBaseline = 'alphabetic';
       if (isCorrect) {
         var cx = x + ow - 52, cy = y + 52;
@@ -1157,8 +1449,11 @@
       }
     });
     var bottomY = oy + oh * 2 + 32;
-    if (state.phase === 'countdown') {
-      var cx2 = W / 2, cy2 = Math.min(H - 150, bottomY + 130), rr = 92;
+    if (state.phase === 'countdown' && tpl.timerExplicit && tpl.timerStyle !== 'ring') {
+      drawTimer(ctx, tpl, state); // bar / number as chosen
+    } else if (state.phase === 'countdown') {
+      var cx2 = W / 2, cy2 = Math.min(H - (wide ? 84 : 150), bottomY + (wide ? 84 : 130));
+      var rr = wide ? 64 : 92;
       ctx.fillStyle = 'rgba(8,20,48,0.92)';
       ctx.beginPath(); ctx.arc(cx2, cy2, rr, 0, Math.PI * 2); ctx.fill();
       ctx.strokeStyle = '#f5b731'; ctx.lineWidth = 6;
@@ -1168,13 +1463,20 @@
       ctx.arc(cx2, cy2, rr, -Math.PI / 2,
         -Math.PI / 2 + Math.PI * 2 * (state.countdownLeft / Math.max(1, state.countdownTotal)));
       ctx.stroke();
-      ctx.fillStyle = '#ffffff'; ctx.font = '800 84px system-ui, sans-serif';
-      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#ffffff'; ctx.font = fontStr(800, wide ? 60 : 84);
+      ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
       ctx.fillText(String(Math.ceil(state.countdownLeft)), cx2, cy2 + 4);
       ctx.textBaseline = 'alphabetic';
     } else if (state.phase === 'answer') {
-      ctx.fillStyle = '#22c55e'; ctx.font = '800 48px system-ui, sans-serif';
-      ctx.fillText('CORRECT ANSWER: ' + q.correct, W / 2, Math.min(H - 90, bottomY + 110));
+      ctx.save();
+      ctx.fillStyle = '#22c55e'; ctx.font = fontStr(800, wide ? 42 : 48);
+      ctx.textAlign = 'center';
+      if (isUrdu()) ctx.direction = 'rtl';
+      ctx.fillText(isUrdu()
+        ? '\u0635\u062d\u06cc\u062d \u062c\u0648\u0627\u0628 \u06c1\u06d2: ' + correctLetter(q)
+        : 'CORRECT ANSWER: ' + q.correct,
+        W / 2, Math.min(H - (wide ? 44 : 90), bottomY + (wide ? 72 : 110)));
+      ctx.restore();
     }
   }
 
@@ -1186,16 +1488,16 @@
     var q = state.question;
     drawBackground(ctx, tpl);
     drawLookTop(ctx, tpl, state);
-    ctx.font = '700 62px system-ui, sans-serif';
+    ctx.font = fontStr(700, 62);
     var qLines = wrapText(ctx, q.question, W - 112 - 96);
     var cardY = 190, cardH = 130 + qLines.length * 78;
     ctx.fillStyle = '#ffffff';
     speechBubble(ctx, 56, cardY, W - 112, cardH, 36, 236);
     ctx.fill();
     ctx.fillStyle = tpl.ink;
-    ctx.textAlign = 'left';
+    alignStart(ctx);
     qLines.forEach(function (line, i) {
-      ctx.fillText(line, 104, cardY + 100 + i * 78);
+      ctx.fillText(line, isUrdu() ? W - 104 : 104, cardY + 100 + i * 78);
     });
     var gw = (W - 112 - 28) / 2, gh = 300;
     q.options.forEach(function (opt, i) {
@@ -1210,15 +1512,15 @@
       ctx.fill();
       ctx.globalAlpha = 1;
       ctx.fillStyle = '#ffffff';
-      ctx.font = '800 72px system-ui, sans-serif';
+      ctx.font = fontStr(800, 72);
       ctx.textAlign = 'center';
-      ctx.fillText(LETTERS[i], cx, cy - 8);
-      ctx.font = '600 44px system-ui, sans-serif';
+      ctx.fillText(letterFor(i), cx, cy - 8);
+      ctx.font = fontStr(600, 44);
       var lines = wrapText(ctx, opt, 220);
       lines.slice(0, 3).forEach(function (line, li) {
         ctx.fillText(line, cx, cy + 52 + li * 52);
       });
-      ctx.textAlign = 'left';
+      alignStart(ctx);
     });
     drawTimerBar(ctx, tpl, state);
     drawAnswerLabel(ctx, tpl, state);
@@ -1229,11 +1531,18 @@
   // countdown phase; the generic path uses drawTimer instead).
   function drawTimerBar(ctx, tpl, state) {
     if (state.phase !== 'countdown') return;
+    // Fixed looks default to their bar; an explicit Design Studio
+    // timer style (ring/number) replaces it.
+    if (tpl.timerExplicit && tpl.timerStyle !== 'bar') {
+      drawTimer(ctx, tpl, state);
+      return;
+    }
     ctx.fillStyle = 'rgba(0,0,0,0.25)';
     roundRect(ctx, 64, H - 150, W - 128, 18, 9);
     ctx.fill();
     ctx.fillStyle = '#2FBF71';
-    roundRect(ctx, 64, H - 150, (W - 128) * (state.countdownLeft / Math.max(1, state.countdownTotal)), 18, 9);
+    var bw = (W - 128) * (state.countdownLeft / Math.max(1, state.countdownTotal));
+    roundRect(ctx, isUrdu() ? W - 64 - bw : 64, H - 150, bw, 18, 9);
     ctx.fill();
   }
 
@@ -1247,8 +1556,9 @@
     grad.addColorStop(1, '#050810');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, W, H);
+    drawPhotoBg(ctx);
     drawLookTop(ctx, tpl, state);
-    ctx.font = '700 62px system-ui, sans-serif';
+    ctx.font = fontStr(700, 62);
     var qLines = wrapText(ctx, q.question, W - 112 - 140);
     var cardY = 190, cardH = 120 + qLines.length * 78;
     var gold = ctx.createLinearGradient(56, 0, W - 56, 0);
@@ -1262,7 +1572,7 @@
     qLines.forEach(function (line, i) {
       ctx.fillText(line, W / 2, cardY + 100 + i * 78);
     });
-    ctx.textAlign = 'left';
+    alignStart(ctx);
     q.options.forEach(function (opt, i) {
       var y = cardY + cardH + 48 + i * 176;
       var isCorrect = LETTERS[i] === q.correct;
@@ -1275,14 +1585,14 @@
       ctx.stroke();
       ctx.globalAlpha = 1;
       ctx.fillStyle = '#FBBF24';
-      ctx.font = '800 54px system-ui, sans-serif';
-      ctx.fillText(LETTERS[i] + ': ', 130, y + 96);
+      ctx.font = fontStr(800, 54);
+      ctx.fillText(letterFor(i) + ': ', isUrdu() ? W - 130 : 130, y + 96);
       ctx.fillStyle = '#ffffff';
-      ctx.font = '600 54px system-ui, sans-serif';
+      ctx.font = fontStr(600, 54);
       var lines = wrapText(ctx, opt, W - 112 - 260);
       var startY = y + 74 - ((lines.length - 1) * 32);
       lines.forEach(function (line, li) {
-        ctx.fillText(line, 250, startY + li * 64);
+        ctx.fillText(line, isUrdu() ? W - 250 : 250, startY + li * 64);
       });
     });
     drawTimerBar(ctx, tpl, state);
@@ -1298,9 +1608,9 @@
     var q = state.question;
     ctx.fillStyle = '#FACC15';
     ctx.fillRect(0, 0, W, H);
-    halftoneDots(ctx, 'rgba(0,0,0,0.16)', 64, 5);
+    if (!drawPhotoBg(ctx)) halftoneDots(ctx, 'rgba(0,0,0,0.16)', 64, 5);
     drawLookTop(ctx, tpl, state);
-    ctx.font = '700 62px system-ui, sans-serif';
+    ctx.font = fontStr(700, 62);
     var qLines = wrapText(ctx, q.question, W - 112 - 96);
     var cardY = 190, cardH = 130 + qLines.length * 78;
     ctx.fillStyle = '#000000';
@@ -1313,9 +1623,9 @@
     ctx.lineWidth = 6;
     ctx.stroke();
     ctx.fillStyle = tpl.ink;
-    ctx.textAlign = 'left';
+    alignStart(ctx);
     qLines.forEach(function (line, i) {
-      ctx.fillText(line, 104, cardY + 100 + i * 78);
+      ctx.fillText(line, isUrdu() ? W - 104 : 104, cardY + 100 + i * 78);
     });
     var gw = (W - 112 - 28) / 2, gh = 300;
     q.options.forEach(function (opt, i) {
@@ -1336,18 +1646,18 @@
       ctx.arc(x + gw - 66, y + gh / 2, 40, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#ffffff';
-      ctx.font = '800 52px system-ui, sans-serif';
+      ctx.font = fontStr(800, 52);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(LETTERS[i], x + gw - 66, y + gh / 2 + 2);
+      ctx.fillText(letterFor(i), x + gw - 66, y + gh / 2 + 2);
       ctx.textBaseline = 'alphabetic';
       ctx.fillStyle = tpl.ink;
-      ctx.font = '600 52px system-ui, sans-serif';
-      ctx.textAlign = 'left';
+      ctx.font = fontStr(600, 52);
+      alignStart(ctx);
       var lines = wrapText(ctx, opt, gw - 190);
       var startY = y + gh / 2 - ((lines.length - 1) * 32);
       lines.forEach(function (line, li) {
-        ctx.fillText(line, x + 40, startY + li * 64);
+        ctx.fillText(line, isUrdu() ? x + gw - 150 : x + 40, startY + li * 64);
       });
     });
     drawTimerBar(ctx, tpl, state);
@@ -1365,13 +1675,13 @@
     var q = state.question;
     drawBackground(ctx, tpl);
     drawLookTop(ctx, tpl, state);
-    ctx.font = '700 62px system-ui, sans-serif';
+    ctx.font = fontStr(700, 62);
     var qLines = wrapText(ctx, q.question, W - 112 - 96);
     ctx.fillStyle = tpl.ink;
-    ctx.textAlign = 'left';
+    alignStart(ctx);
     var qTop = 230;
     qLines.forEach(function (line, i) {
-      ctx.fillText(line, 104, qTop + 60 + i * 78);
+      ctx.fillText(line, isUrdu() ? W - 104 : 104, qTop + 60 + i * 78);
     });
     ctx.fillStyle = tpl.accent;
     ctx.fillRect(104, qTop + 60 + qLines.length * 78 + 10, 200, 8);
@@ -1401,15 +1711,15 @@
         ctx.fill();
       }
       ctx.fillStyle = state.phase === 'answer' && isCorrect ? '#ffffff' : tpl.ink;
-      ctx.font = '800 52px system-ui, sans-serif';
+      ctx.font = fontStr(800, 52);
       ctx.textAlign = 'center';
-      ctx.fillText(LETTERS[i], x + gw / 2, y + 258);
-      ctx.font = '600 50px system-ui, sans-serif';
+      ctx.fillText(letterFor(i), x + gw / 2, y + 258);
+      ctx.font = fontStr(600, 50);
       var lines = wrapText(ctx, opt, gw - 48);
       lines.slice(0, 2).forEach(function (line, li) {
         ctx.fillText(line, x + gw / 2, y + 258 + 62 + li * 58);
       });
-      ctx.textAlign = 'left';
+      alignStart(ctx);
     });
     drawTimerBar(ctx, tpl, state);
     drawAnswerLabel(ctx, tpl, state);
@@ -1423,7 +1733,7 @@
     var q = state.question;
     drawBackground(ctx, tpl);
     drawLookTop(ctx, tpl, state);
-    ctx.font = '700 60px system-ui, sans-serif';
+    ctx.font = fontStr(700, 60);
     var cardW = Math.round(W * 0.82);
     var cardX = Math.round((W - cardW) / 2);
     var qLines = wrapText(ctx, q.question, cardW - 96);
@@ -1444,15 +1754,15 @@
     ctx.fillStyle = '#e3e8f2';
     roundRect(ctx, cardX + 20, cardY + 8, cardW - 40, 10, 5);
     ctx.fill();
-    if (state.phase === 'countdown') {
+    if (state.phase === 'countdown' && !(tpl.timerExplicit && tpl.timerStyle !== 'bar')) {
       ctx.fillStyle = '#2FBF71';
       roundRect(ctx, cardX + 20, cardY + 8, (cardW - 40) * (state.countdownLeft / Math.max(1, state.countdownTotal)), 10, 5);
       ctx.fill();
     }
     ctx.fillStyle = tpl.ink;
-    ctx.textAlign = 'left';
+    alignStart(ctx);
     qLines.forEach(function (line, i) {
-      ctx.fillText(line, cardX + 48, cardY + 90 + 72 + i * 72);
+      ctx.fillText(line, isUrdu() ? cardX + cardW - 48 : cardX + 48, cardY + 90 + 72 + i * 72);
     });
     var ow = (cardW - 96 - optGap) / 2;
     q.options.forEach(function (opt, i) {
@@ -1478,20 +1788,21 @@
       ctx.arc(x + 62, y + optH / 2, 40, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = badgeText;
-      ctx.font = '800 48px system-ui, sans-serif';
+      ctx.font = fontStr(800, 48);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(LETTERS[i], x + 62, y + optH / 2 + 2);
+      ctx.fillText(letterFor(i), x + 62, y + optH / 2 + 2);
       ctx.textBaseline = 'alphabetic';
       ctx.fillStyle = textColor;
-      ctx.font = '600 48px system-ui, sans-serif';
-      ctx.textAlign = 'left';
+      ctx.font = fontStr(600, 48);
+      alignStart(ctx);
       var lines = wrapText(ctx, opt, ow - 150);
       var startY = y + optH / 2 - ((lines.length - 1) * 30);
       lines.forEach(function (line, li) {
-        ctx.fillText(line, x + 122, startY + li * 58);
+        ctx.fillText(line, isUrdu() ? x + ow - 40 : x + 122, startY + li * 58);
       });
     });
+    if (tpl.timerExplicit && tpl.timerStyle !== 'bar') drawTimer(ctx, tpl, state);
     drawAnswerLabel(ctx, tpl, state);
     drawFooter(ctx, tpl, state);
   }
@@ -1503,7 +1814,7 @@
     var q = state.question;
     drawBackground(ctx, tpl);
     drawLookTop(ctx, tpl, state);
-    ctx.font = '700 62px system-ui, sans-serif';
+    ctx.font = fontStr(700, 62);
     var qLines = wrapText(ctx, q.question, W - 112 - 96);
     var cardY = 190, cardH = 120 + qLines.length * 78;
     ctx.fillStyle = tpl.card;
@@ -1516,9 +1827,9 @@
     ctx.shadowBlur = 0;
     ctx.shadowOffsetY = 0;
     ctx.fillStyle = tpl.ink;
-    ctx.textAlign = 'left';
+    alignStart(ctx);
     qLines.forEach(function (line, i) {
-      ctx.fillText(line, 104, cardY + 100 + i * 78);
+      ctx.fillText(line, isUrdu() ? W - 104 : 104, cardY + 100 + i * 78);
     });
     // Big ring in the middle.
     var cx = W / 2, cy = cardY + cardH + 260;
@@ -1536,7 +1847,7 @@
     ctx.arc(cx, cy, 210, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac);
     ctx.stroke();
     ctx.fillStyle = tpl.ink;
-    ctx.font = '800 150px system-ui, sans-serif';
+    ctx.font = fontStr(800, 150);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(state.phase === 'countdown' ? String(Math.ceil(state.countdownLeft)) : q.correct, cx, cy + 6);
@@ -1567,18 +1878,18 @@
       ctx.arc(x + 74, y + gh / 2, 44, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = badgeText;
-      ctx.font = '800 52px system-ui, sans-serif';
+      ctx.font = fontStr(800, 52);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(LETTERS[i], x + 74, y + gh / 2 + 2);
+      ctx.fillText(letterFor(i), x + 74, y + gh / 2 + 2);
       ctx.textBaseline = 'alphabetic';
       ctx.fillStyle = textColor;
-      ctx.font = '600 52px system-ui, sans-serif';
-      ctx.textAlign = 'left';
+      ctx.font = fontStr(600, 52);
+      alignStart(ctx);
       var lines = wrapText(ctx, opt, gw - 200);
       var startY = y + gh / 2 - ((lines.length - 1) * 30);
       lines.forEach(function (line, li) {
-        ctx.fillText(line, x + 150, startY + li * 58);
+        ctx.fillText(line, isUrdu() ? x + gw - 40 : x + 150, startY + li * 58);
       });
     });
     drawAnswerLabel(ctx, tpl, state);
@@ -1605,14 +1916,14 @@
     ctx.fillRect(0, 150, W, 5);
     // "Q n/100" counter pill (right) + title (left). Long titles are
     // cut with an ellipsis so they never run into the pill.
-    var counterText = 'Q ' + (state.index + 1) + '/' + state.total;
-    ctx.font = '800 40px system-ui, sans-serif';
+    var counterText = isUrdu() ? '\u0633\u0648\u0627\u0644 ' + (state.index + 1) + '/' + state.total : 'Q ' + (state.index + 1) + '/' + state.total;
+    ctx.font = fontStr(800, 40);
     var pillW = ctx.measureText(counterText).width + 64;
     var pillH = 76;
     var pillX = W - 64 - pillW;
     var pillY = (150 - pillH) / 2;
     var title = (state.title || state.topic || 'Top 100 MCQs').trim() || 'Top 100 MCQs';
-    ctx.font = '700 46px system-ui, sans-serif';
+    ctx.font = fontStr(700, 46);
     var titleMax = pillX - 64 - 24;
     var shown = title;
     if (ctx.measureText(shown).width > titleMax) {
@@ -1622,7 +1933,7 @@
       shown += '…';
     }
     ctx.fillStyle = '#ffffff';
-    ctx.textAlign = 'left';
+    ctx.textAlign = 'left'; ctx.direction = 'ltr';
     ctx.textBaseline = 'middle';
     ctx.fillText(shown, 64, 78);
     ctx.textBaseline = 'alphabetic';
@@ -1630,12 +1941,12 @@
     roundRect(ctx, pillX, pillY, pillW, pillH, pillH / 2);
     ctx.fill();
     ctx.fillStyle = tpl.accentInk;
-    ctx.font = '800 40px system-ui, sans-serif';
+    ctx.font = fontStr(800, 40);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(counterText, pillX + pillW / 2, pillY + pillH / 2 + 2);
     ctx.textBaseline = 'alphabetic';
-    ctx.textAlign = 'left';
+    alignStart(ctx);
     // Long-list progress bar under the header.
     var frac = (state.index + (state.phase === 'answer' ? 1 : 0)) / Math.max(1, state.total);
     ctx.fillStyle = 'rgba(255,255,255,0.18)';
@@ -1645,7 +1956,7 @@
     roundRect(ctx, 64, 178, (W - 128) * frac, 12, 6);
     ctx.fill();
     // Question card: white, gold left stripe.
-    ctx.font = '700 62px system-ui, sans-serif';
+    ctx.font = fontStr(700, 62);
     var qLines = wrapText(ctx, q.question, W - 112 - 96 - 24);
     var cardY = 220, cardH = 120 + qLines.length * 78;
     ctx.fillStyle = tpl.card;
@@ -1661,7 +1972,7 @@
     ctx.fillRect(56, cardY + 24, 12, cardH - 48);
     ctx.fillStyle = tpl.ink;
     qLines.forEach(function (line, i) {
-      ctx.fillText(line, 104, cardY + 100 + i * 78);
+      ctx.fillText(line, isUrdu() ? W - 104 : 104, cardY + 100 + i * 78);
     });
     var qBottom = cardY + cardH;
     drawOptions(ctx, tpl, state, qBottom);
@@ -1705,6 +2016,7 @@
     return {
       width: W,
       height: H,
+      aspects: { '9:16': dimsForAspect('9:16'), '16:9': dimsForAspect('16:9') },
       mediaRecorder: typeof MediaRecorder !== 'undefined',
       mimeType: pickMimeType(),
       webcodecs: typeof window !== 'undefined' && typeof window.VideoEncoder !== 'undefined',
@@ -1734,17 +2046,29 @@
     return (n === 3 || n === 5 || n === 10) ? n : 5;
   }
 
+  // Format difference (measurable in the timeline):
+  //  fast    — 2.0s intro, 0.25s gaps, 0.4s tail, NO music bed
+  //            (tick + ding kept), think time exactly as chosen.
+  //  classic — 3.6s intro, 0.5s gaps, 0.8s tail, music bed + ding
+  //            (the current app timeline, unchanged).
+  function formatParams(opts) {
+    return (opts && opts.format) === 'fast'
+      ? { format: 'fast', gap: 0.25, tail: 0.4, intro: 2.0, music: false }
+      : { format: 'classic', gap: GAP_SECS, tail: TAIL_SECS, intro: INTRO_SECS, music: true };
+  }
   function buildTimeline(opts) {
     var N = window.OneStudioNarration;
     var questions = opts.questions || [];
     var thinkTime = normalizeThinkTime(opts.thinkTime);
-    var introSecs = INTRO_SECS;
-    if (opts.introAudio) introSecs = Math.max(INTRO_SECS, 0.8 + opts.introAudio.duration + 0.3);
+    var fp = formatParams(opts);
+    var introSecs = fp.intro;
+    if (opts.introAudio) introSecs = Math.max(fp.intro, 0.8 + opts.introAudio.duration + 0.3);
     var timeline = [];
     var t = introSecs;
     questions.forEach(function (q, qi) {
       var a = (opts.audio && opts.audio[qi]) || {};
-      var settings = Object.assign({ index: qi }, opts.narrationSettings);
+      var settings = Object.assign({ index: qi }, opts.narrationSettings,
+        { lang: opts.lang || (opts.narrationSettings && opts.narrationSettings.lang) || 'en' });
       var qBuf = a.question || a.narration || null;
       var oBuf = a.options || null;
       var aBuf = a.answer || null;
@@ -1761,17 +2085,17 @@
       entry.questionSeg = { start: t, dur: qSecs, buffer: qBuf };
       t += qSecs;
       if (oSecs > 0) {
-        t += GAP_SECS;
+        t += fp.gap;
         entry.optionsSeg = { start: t, dur: oSecs, buffer: oBuf };
         t += oSecs;
       } else {
         entry.optionsSeg = null;
       }
-      t += GAP_SECS;
+      t += fp.gap;
       entry.countdown = { start: t, dur: thinkTime };
       t += thinkTime;
       entry.answer = { start: t, dur: aSecs, buffer: aBuf };
-      t += aSecs + TAIL_SECS;
+      t += aSecs + fp.tail;
       entry.end = t;
       timeline.push(entry);
     });
@@ -1783,7 +2107,8 @@
     }
     return {
       timeline: timeline, totalSecs: t, introSecs: introSecs,
-      outro: outro, thinkTime: thinkTime
+      outro: outro, thinkTime: thinkTime,
+      format: fp.format, gapSecs: fp.gap, tailSecs: fp.tail, music: fp.music
     };
   }
 
@@ -1806,13 +2131,18 @@
   }
 
   function drawScene(ctx, tpl, opts, built, elapsed) {
+    setCur(opts);
     var s = sceneAt(built, elapsed);
+    // Intro animation is authored over INTRO_SECS; scale it to the
+    // actual intro length (fast = 2s) so it always completes.
+    var introT = built.introSecs > 0
+      ? Math.min(elapsed, built.introSecs) / built.introSecs * INTRO_SECS : INTRO_SECS;
     if (s.kind === 'intro') {
-      drawIntroFrame(ctx, Math.min(elapsed, INTRO_SECS - 0.05), opts.introTagline);
+      drawIntroFrame(ctx, Math.min(introT, INTRO_SECS - 0.05), opts);
       return s;
     }
     if (s.kind === 'outro') {
-      drawIntroFrame(ctx, INTRO_SECS - 0.05, opts.introTagline);
+      drawIntroFrame(ctx, INTRO_SECS - 0.05, opts);
       return s;
     }
     drawFrame(ctx, tpl, {
@@ -1821,6 +2151,8 @@
       total: (opts.questions || []).length,
       topic: opts.topic || '',
       title: opts.title || '',
+      lang: opts.lang, channelName: opts.channelName || opts.channel,
+      tagline: opts.tagline || opts.introTagline, photoImg: opts._photoImg,
       phase: s.kind === 'countdown' ? 'countdown' : s.kind,
       countdownLeft: s.kind === 'countdown' ? s.countdownLeft : (s.kind === 'answer' ? 0 : built.thinkTime),
       countdownTotal: built.thinkTime
@@ -1874,11 +2206,12 @@
       return false;
     }
 
-    // Music bed: soft alternating pad chords, ducked under voice.
+    // Music bed (classic only; fast has no bed): soft alternating
+    // pad chords, ducked under voice.
     var chords = [[220, 261.63, 329.63], [174.61, 220, 261.63],
                   [196, 246.94, 293.66], [164.81, 196, 246.94]];
     var bedGain = 0;
-    for (var n = 0; n < totalSamples; n++) {
+    for (var n = 0; built.music !== false && n < totalSamples; n++) {
       var secs = n / sampleRate;
       var target = voiceAt(secs) ? 0.016 : 0.042;
       bedGain += (target - bedGain) * 0.0004;
@@ -1911,6 +2244,7 @@
         tone(e.countdown.start + k, 1000, 0.07, 0.10);
       }
       var rollStart = e.answer.start - 0.5;
+      if (built.music === false) { tone(e.answer.start, 1318.5, 0.6, 0.13); tone(e.answer.start, 1760, 0.45, 0.07); return; }
       var start = Math.round(rollStart * sampleRate);
       var count = Math.floor(0.5 * sampleRate);
       var lp = 0;
@@ -2130,20 +2464,22 @@
       typeof window.AudioData !== 'undefined';
   }
 
-  function renderVideoOffline(opts) {
+  /* Generic offline encoder shared by quiz + finance: slices are
+     [start,end] static-scene spans, drawAt(elapsed) paints one
+     frame, mixed is {left,right,totalSamples}. Chunked with
+     progress + cancel checks between chunks; timestamps come
+     straight from the timeline, so sync is exact by construction.
+     Resolves null when WebCodecs H.264/AAC is unavailable. */
+  function encodeOffline(opts, job) {
     if (!offlineSupported()) return Promise.resolve(null);
-    var questions = opts.questions || [];
-    if (!questions.length) return Promise.reject(new Error('No questions to render.'));
-    var tpl = template(opts.templateName || 'Default', opts.design);
-    var startedAt = performance.now();
-    var built = buildTimeline(opts);
+    if (isCancelled(opts)) return Promise.reject(cancelledError());
     var sampleRate = 48000;
-
+    var width = job.width, height = job.height;
     var avcCodecs = ['avc1.640033', 'avc1.640032', 'avc1.640028', 'avc1.4D4032'];
     function pickVideoCodec(i) {
       if (i >= avcCodecs.length) return Promise.resolve(null);
       var config = {
-        codec: avcCodecs[i], width: W, height: H,
+        codec: avcCodecs[i], width: width, height: height,
         bitrate: 5000000, framerate: 30, avc: { format: 'avc' }
       };
       return window.VideoEncoder.isConfigSupported(config).then(function (r) {
@@ -2160,44 +2496,16 @@
         });
       }).catch(function () { return null; });
     }
-
     return Promise.all([pickVideoCodec(0), pickAudioConfig()]).then(function (picked) {
-      var videoConfig = picked[0];
-      var audioPick = picked[1];
+      var videoConfig = picked[0], audioPick = picked[1];
       if (!videoConfig || !audioPick) return null;
-
-      // Visual schedule: [startSecs, endSecs] slices where the scene
-      // is static. Intro animates at 15fps; countdown ring updates
-      // 4x/sec; everything else is one held frame.
-      var slices = [];
-      var introStep = 1 / 15;
-      for (var it = 0; it < built.introSecs; it += introStep) {
-        slices.push([it, Math.min(built.introSecs, it + introStep)]);
-      }
-      built.timeline.forEach(function (e, ei) {
-        slices.push([e.start, e.countdown.start]);
-        var step = 0.25;
-        for (var ct = e.countdown.start; ct < e.answer.start; ct += step) {
-          slices.push([ct, Math.min(e.answer.start, ct + step)]);
-        }
-        var nextStart = ei + 1 < built.timeline.length
-          ? built.timeline[ei + 1].start
-          : (built.outro ? built.outro.start : built.totalSecs);
-        slices.push([e.answer.start, nextStart]);
-      });
-      if (built.outro) slices.push([built.outro.start, built.totalSecs]);
-      slices = slices.filter(function (s) { return s[1] - s[0] > 0.001; });
-
+      if (isCancelled(opts)) throw cancelledError();
+      var slices = job.slices.filter(function (x) { return x[1] - x[0] > 0.001; });
       var canvas = document.createElement('canvas');
-      canvas.width = W; canvas.height = H;
+      canvas.width = width; canvas.height = height;
       var ctx = canvas.getContext('2d');
-
-      var videoSamples = [];
-      var audioSamples = [];
-      var avcC = null;
-      var audioDescription = null;
-      var encodeError = null;
-
+      var videoSamples = [], audioSamples = [];
+      var avcC = null, audioDescription = null, encodeError = null;
       var videoEncoder = new window.VideoEncoder({
         output: function (chunk, metadata) {
           if (metadata && metadata.decoderConfig && metadata.decoderConfig.description) {
@@ -2205,15 +2513,12 @@
           }
           var data = new Uint8Array(chunk.byteLength);
           chunk.copyTo(data);
-          videoSamples.push({
-            data: data, key: chunk.type === 'key',
-            timestampUs: chunk.timestamp, durationUs: chunk.duration || 0
-          });
+          videoSamples.push({ data: data, key: chunk.type === 'key',
+            timestampUs: chunk.timestamp, durationUs: chunk.duration || 0 });
         },
         error: function (e) { encodeError = e; }
       });
       videoEncoder.configure(videoConfig);
-
       var audioEncoder = new window.AudioEncoder({
         output: function (chunk, metadata) {
           if (metadata && metadata.decoderConfig && metadata.decoderConfig.description) {
@@ -2221,15 +2526,12 @@
           }
           var data = new Uint8Array(chunk.byteLength);
           chunk.copyTo(data);
-          audioSamples.push({
-            data: data, key: true,
-            timestampUs: chunk.timestamp, durationUs: chunk.duration || 0
-          });
+          audioSamples.push({ data: data, key: true,
+            timestampUs: chunk.timestamp, durationUs: chunk.duration || 0 });
         },
         error: function (e) { encodeError = e; }
       });
       audioEncoder.configure(audioPick.config);
-
       function waitQueue(encoder) {
         return new Promise(function (done) {
           (function check() {
@@ -2238,38 +2540,44 @@
           })();
         });
       }
-
+      function yieldUi() {
+        return new Promise(function (done) { setTimeout(done, 0); });
+      }
       var chain = Promise.resolve();
       slices.forEach(function (slice, si) {
         chain = chain.then(function () {
           if (encodeError) throw encodeError;
-          var scene = drawScene(ctx, tpl, opts, built, slice[0] + 0.001);
+          if (isCancelled(opts)) throw cancelledError();
+          W = width; H = height;
+          var scene = job.drawAt(ctx, slice[0] + 0.001);
           var frame = new window.VideoFrame(canvas, {
             timestamp: Math.round(slice[0] * 1000000),
             duration: Math.round((slice[1] - slice[0]) * 1000000)
           });
-          var keyFrame = si === 0 || scene.kind === 'answer' ||
-            scene.kind === 'question' || scene.kind === 'outro';
-          videoEncoder.encode(frame, { keyFrame: keyFrame });
+          var keyFrame = si === 0 || (scene && (scene.kind === 'answer' ||
+            scene.kind === 'question' || scene.kind === 'outro' || scene.key));
+          videoEncoder.encode(frame, { keyFrame: !!keyFrame });
           frame.close();
-          if (opts.onProgress) {
-            opts.onProgress((si + 1) / slices.length * 0.8,
-              'Offline render — frame ' + (si + 1) + ' of ' + slices.length +
-              ' (' + Math.round(slice[0]) + 's / ' + Math.round(built.totalSecs) + 's)');
-          }
-          return waitQueue(videoEncoder);
+          reportProgress(opts, (si + 1) / slices.length * 0.8,
+            'Offline render (MP4) — frame ' + (si + 1) + ' of ' + slices.length +
+            ' (' + Math.round(slice[0]) + 's / ' + Math.round(job.totalSecs) + 's)');
+          // Yield regularly so progress paints and Cancel can land.
+          return waitQueue(videoEncoder).then(function () {
+            return si % 12 === 11 ? yieldUi() : null;
+          });
         });
       });
-
       return chain.then(function () {
-        if (opts.onProgress) opts.onProgress(0.85, 'Offline render — mixing voice…');
-        var mixed = mixAudioOffline(opts, built, sampleRate);
+        if (isCancelled(opts)) throw cancelledError();
+        reportProgress(opts, 0.85, 'Offline render (MP4) — mixing voice…');
+        var mixed = job.mixAudio(sampleRate);
         var chunkFrames = 1024;
         var audioChain = Promise.resolve();
         for (var off = 0; off < mixed.totalSamples; off += chunkFrames) {
           (function (offset) {
             audioChain = audioChain.then(function () {
               if (encodeError) throw encodeError;
+              if (isCancelled(opts)) throw cancelledError();
               var count = Math.min(chunkFrames, mixed.totalSamples - offset);
               var data = new Float32Array(count * 2);
               data.set(mixed.left.subarray(offset, offset + count), 0);
@@ -2290,38 +2598,87 @@
       }).then(function () {
         return Promise.all([videoEncoder.flush(), audioEncoder.flush()]);
       }).then(function () {
-        videoEncoder.close();
-        audioEncoder.close();
+        videoEncoder.close(); audioEncoder.close();
         if (encodeError) throw encodeError;
+        if (isCancelled(opts)) throw cancelledError();
         if (!videoSamples.length || !audioSamples.length || !avcC) {
           throw new Error('Offline encoder produced no ' +
             (!videoSamples.length ? 'video' : !audioSamples.length ? 'audio' : 'codec config') + '.');
         }
-        videoSamples.sort(function (a, b) { return a.timestampUs - b.timestampUs; });
-        audioSamples.sort(function (a, b) { return a.timestampUs - b.timestampUs; });
-        if (opts.onProgress) opts.onProgress(0.95, 'Offline render — assembling MP4…');
+        videoSamples.sort(function (x, y) { return x.timestampUs - y.timestampUs; });
+        audioSamples.sort(function (x, y) { return x.timestampUs - y.timestampUs; });
+        reportProgress(opts, 0.95, 'Offline render (MP4) — assembling MP4…');
         var bytes = muxMp4(
-          { samples: videoSamples, avcC: avcC, width: W, height: H },
+          { samples: videoSamples, avcC: avcC, width: width, height: height },
           { samples: audioSamples, codec: audioPick.codec,
             description: audioDescription || new Uint8Array([0x11, 0x90]),
             sampleRate: sampleRate, channels: 2 },
-          built.totalSecs);
+          job.totalSecs);
         var blob = new Blob([bytes], { type: 'video/mp4' });
-        if (opts.onProgress) opts.onProgress(1, 'Done — offline render, voice and picture locked.');
+        reportProgress(opts, 1, 'Done — offline MP4 render, voice and picture locked.');
+        updateRenderState(1, 'done', 'done');
         return {
-          blob: blob,
-          mimeType: 'video/mp4',
-          renderMs: performance.now() - startedAt,
-          durationMs: built.totalSecs * 1000,
-          format: 'mp4',
+          blob: blob, mimeType: 'video/mp4',
+          renderMs: performance.now() - job.startedAt,
+          durationMs: job.totalSecs * 1000, format: 'mp4',
+          width: width, height: height,
           chunks: videoSamples.length,
-          bytesPerSecond: Math.round(blob.size / Math.max(1, built.totalSecs)),
+          bytesPerSecond: Math.round(blob.size / Math.max(1, job.totalSecs)),
           recorderMimeType: videoConfig.codec + ' + ' + audioPick.codec + ' (WebCodecs offline)',
-          audioTrack: 'voice+sfx+bed (offline mix)',
-          clock: 'offline timeline',
-          finalizedBy: 'offline',
-          timeline: built
+          audioTrack: job.audioTrack || 'voice+sfx+bed (offline mix)',
+          clock: 'offline timeline', finalizedBy: 'offline',
+          timeline: job.timeline || null
         };
+      }).catch(function (err) {
+        try { videoEncoder.close(); } catch (e) { /* ignore */ }
+        try { audioEncoder.close(); } catch (e) { /* ignore */ }
+        updateRenderState(null, err.message,
+          err.cancelled ? 'cancelled' : 'error');
+        lastRenderState.error = err.message;
+        throw err;
+      });
+    });
+  }
+
+  function renderVideoOffline(opts) {
+    var questions = opts.questions || [];
+    if (!questions.length) return Promise.reject(new Error('No questions to render.'));
+    var dims = setDims(opts);
+    setCur(opts);
+    var tpl = template(opts.templateName || 'Default', opts.design, opts);
+    var built = buildTimeline(opts);
+    beginRenderState('quiz', opts, built.totalSecs, questions.length);
+    var slices = [];
+    var introStep = 1 / 15;
+    for (var it = 0; it < built.introSecs; it += introStep) {
+      slices.push([it, Math.min(built.introSecs, it + introStep)]);
+    }
+    built.timeline.forEach(function (e, ei) {
+      slices.push([e.start, e.countdown.start]);
+      var step = 0.25;
+      for (var ct = e.countdown.start; ct < e.answer.start; ct += step) {
+        slices.push([ct, Math.min(e.answer.start, ct + step)]);
+      }
+      var nextStart = ei + 1 < built.timeline.length
+        ? built.timeline[ei + 1].start
+        : (built.outro ? built.outro.start : built.totalSecs);
+      slices.push([e.answer.start, nextStart]);
+    });
+    if (built.outro) slices.push([built.outro.start, built.totalSecs]);
+    return ensurePhotoBg(opts).then(function () {
+      setCur(opts);
+      return encodeOffline(opts, {
+        width: dims.width, height: dims.height, slices: slices,
+        totalSecs: built.totalSecs, startedAt: performance.now(),
+        timeline: built,
+        audioTrack: built.music ? 'voice+sfx+bed (offline mix)'
+                                : 'voice+tick+ding, no music bed (fast, offline mix)',
+        drawAt: function (ctx, elapsed) {
+          return drawScene(ctx, tpl, opts, built, elapsed);
+        },
+        mixAudio: function (sampleRate) {
+          return mixAudioOffline(opts, built, sampleRate);
+        }
       });
     });
   }
@@ -2339,14 +2696,24 @@
   // realtime MediaRecorder WebM only as fallback for browsers
   // without WebCodecs H.264.
   function renderVideo(opts) {
-    return renderVideoOffline(opts).then(function (result) {
+    opts = opts || {};
+    setDims(opts); setCur(opts);
+    return ensurePhotoBg(opts).then(function () {
+      setCur(opts);
+      return renderVideoOffline(opts);
+    }).then(function (result) {
       if (result) return result;
-      if (opts.onProgress) opts.onProgress(0,
-        'Offline encoder not available in this browser — realtime fallback (sync not guaranteed).');
+      if (isCancelled(opts)) throw cancelledError();
+      reportProgress(opts, 0,
+        'Offline encoder not available in this browser — realtime WebM fallback (sync not guaranteed).');
       return renderVideoRealtime(opts);
     }).catch(function (err) {
-      if (opts.onProgress) opts.onProgress(0,
-        'Offline render failed (' + err.message + ') — realtime fallback.');
+      if (err && err.cancelled) {
+        updateRenderState(null, 'cancelled', 'cancelled');
+        throw err; // a cancel never falls back to another render
+      }
+      reportProgress(opts, 0,
+        'Offline render failed (' + err.message + ') — realtime WebM fallback (sync not guaranteed).');
       return renderVideoRealtime(opts);
     });
   }
@@ -2358,13 +2725,15 @@
       if (!info.canvasCapture) return reject(new Error('Canvas captureStream is not available in this browser.'));
       var questions = opts.questions || [];
       if (!questions.length) return reject(new Error('No questions to render.'));
-      var tpl = template(opts.templateName || 'Default', opts.design);
+      var dims = setDims(opts); setCur(opts);
+      var tpl = template(opts.templateName || 'Default', opts.design, opts);
       var thinkTime = normalizeThinkTime(opts.thinkTime);
       var startedAt = performance.now();
+      beginRenderState('quiz-realtime', opts, 0, questions.length);
 
       var canvas = document.createElement('canvas');
-      canvas.width = W;
-      canvas.height = H;
+      canvas.width = dims.width;
+      canvas.height = dims.height;
       var ctx = canvas.getContext('2d');
 
       // ANDROID FIX (2026-12-09): the render canvas must be in the
@@ -2381,7 +2750,7 @@
         if (canvasAttached && canvas.parentNode) canvas.parentNode.removeChild(canvas);
         canvasAttached = false;
       }
-      canvas.style.cssText = 'position:fixed;right:8px;bottom:8px;width:108px;height:192px;opacity:0.05;pointer-events:none;z-index:1';
+      canvas.style.cssText = 'position:fixed;right:8px;bottom:8px;width:' + (isWide() ? '192px;height:108px' : '108px;height:192px') + ';opacity:0.05;pointer-events:none;z-index:1';
       if (document.body) { document.body.appendChild(canvas); canvasAttached = true; }
 
       var audioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -2447,6 +2816,7 @@
 
       // Same app-style timeline as the offline render.
       var built = buildTimeline(opts);
+      lastRenderState.totalSecs = built.totalSecs;
       var timeline = built.timeline;
       var introSecs = built.introSecs;
       var totalSecs = built.totalSecs;
@@ -2488,7 +2858,7 @@
         // Warm-up: draw the first frame and give the capture track a
         // beat to go live before the recorder starts. A recorder
         // started before the track produces frames can record nothing.
-        drawIntroFrame(ctx, 0); // first frame = channel intro
+        setCur(opts); drawIntroFrame(ctx, 0, opts); // first frame = channel intro
         requestAnimationFrame(function () {
           setTimeout(function () {
             if (settled) return;
@@ -2621,9 +2991,11 @@
             ((recorder && recorder.mimeType) || mimeType || '(none)') + ', chunks: ' + chunks.length +
             ', video track: ' + videoTrackState() + '). Try Chrome on Android or desktop Chrome.'));
         }
+        updateRenderState(1, 'done (realtime WebM)', 'done');
         resolve({
           blob: blob,
           mimeType: blob.type,
+          width: dims.width, height: dims.height,
           renderMs: performance.now() - startedAt,
           durationMs: totalSecs * 1000,
           format: 'webm',
@@ -2698,15 +3070,18 @@
 
       var stopped = false;
       function tick() {
+        if (isCancelled(opts)) {
+          updateRenderState(null, 'cancelled', 'cancelled');
+          return fail(cancelledError());
+        }
         var elapsed = elapsedNow();
         var f = frameAt(elapsed);
+        W = dims.width; H = dims.height;
         drawScene(ctx, tpl, opts, built, elapsed);
-        if (opts.onProgress) {
-          opts.onProgress(Math.min(1, elapsed / totalSecs),
-            'Rendering question ' + (f.entry.index + 1) + ' of ' + questions.length +
+        reportProgress(opts, Math.min(1, elapsed / totalSecs),
+            'Realtime WebM fallback — rendering question ' + (f.entry.index + 1) + ' of ' + questions.length +
             ' — ' + f.phase + ' (' + Math.round(elapsed) + 's / ' + Math.round(totalSecs) + 's)' +
-            ' · ' + diagText(), diagObject());
-        }
+            ' · ' + diagText());
         if (elapsed >= totalSecs && !stopped) {
           stopped = true;
           setTimeout(finalize, 300);
@@ -2728,6 +3103,11 @@
   var FIN = { bg: '#0a2346', bg2: '#071a36', gold: '#f0b428', white: '#ffffff' };
 
   function drawFinanceFrame(ctx, state) {
+    if (ctx.canvas && ctx.canvas.width) { W = ctx.canvas.width; H = ctx.canvas.height; }
+    if (state.lang) CUR.lang = state.lang === 'ur' ? 'ur' : 'en';
+    if (state.channelName || state.channel) CUR.channelName = state.channelName || state.channel;
+    if (state.tagline) CUR.tagline = state.tagline;
+    if (state.photoImg) CUR.photoImg = state.photoImg;
     var item = state.item;
     var F = window.OneStudioFinance;
     // Background: navy gradient.
@@ -2736,6 +3116,7 @@
     grad.addColorStop(1, FIN.bg2);
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, W, H);
+    drawPhotoBg(ctx);
 
     // Rich, NOT plain (owner order 2026-12-10 "Finance ka design
     // SADA ni rkhna"): radial gold glow behind the top, a subtle dot
@@ -2777,8 +3158,10 @@
     });
 
     // Top pill: "Sawal 1/8" / "Question 1/8" — gold pill, navy text.
-    var pillText = F.pillLabel(state.index, state.total, state.lang);
-    ctx.font = '800 44px system-ui, sans-serif';
+    var pillText = state.lang === 'ur'
+      ? '\u0633\u0648\u0627\u0644 ' + (state.index + 1) + '/' + state.total
+      : F.pillLabel(state.index, state.total, state.lang);
+    ctx.font = fontStr(800, 44);
     var pillW = ctx.measureText(pillText).width + 90;
     var pillH = 84;
     var pillX = (W - pillW) / 2;
@@ -2828,10 +3211,11 @@
       // Question screen: big white question, centred, with a soft
       // shadow for depth over the glow + a gold rule under the block.
       ctx.fillStyle = FIN.white;
-      ctx.font = '700 76px system-ui, sans-serif';
+      ctx.font = fontStr(700, isWide() ? 62 : 76);
       ctx.textAlign = 'center';
+      if (isUrdu()) ctx.direction = 'rtl';
       var qLines = wrapText(ctx, item.question, W - 200);
-      var lineH = 100;
+      var lineH = isWide() ? 84 : 100;
       var blockH = qLines.length * lineH;
       var startY = H / 2 - blockH / 2 + 40;
       ctx.shadowColor = 'rgba(0,0,0,0.35)';
@@ -2850,7 +3234,7 @@
     } else {
       // Answer screen: HUGE number in a gold-framed card, reason line
       // below the card. The number gets a gold gradient + shadow.
-      var cardY = 560, cardH = 560;
+      var cardY = isWide() ? 300 : 560, cardH = isWide() ? 380 : 560;
       ctx.fillStyle = 'rgba(255,255,255,0.06)';
       ctx.strokeStyle = FIN.gold;
       ctx.lineWidth = 4;
@@ -2862,10 +3246,10 @@
       roundRect(ctx, 96, cardY + 16, W - 192, cardH - 32, 28);
       ctx.stroke();
       var numSize = 220;
-      ctx.font = '800 ' + numSize + 'px system-ui, sans-serif';
+      ctx.font = fontStr(800, numSize);
       while (numSize > 120 && ctx.measureText(item.number).width > W - 120) {
         numSize -= 10;
-        ctx.font = '800 ' + numSize + 'px system-ui, sans-serif';
+        ctx.font = fontStr(800, numSize);
       }
       var numGrad = ctx.createLinearGradient(0, cardY + 90, 0, cardY + 90 + numSize);
       numGrad.addColorStop(0, '#ffe08a');
@@ -2876,27 +3260,29 @@
       ctx.shadowBlur = 18;
       ctx.shadowOffsetY = 6;
       ctx.textAlign = 'center';
-      ctx.fillText(item.number, W / 2, H / 2 - 40);
+      ctx.fillText(item.number, W / 2, cardY + cardH / 2 + numSize * 0.36);
       ctx.shadowColor = 'transparent';
       ctx.shadowBlur = 0;
       ctx.shadowOffsetY = 0;
       ctx.fillStyle = FIN.white;
-      ctx.font = '600 54px system-ui, sans-serif';
-      var rLines = wrapText(ctx, item.reason, W - 200);
-      var rStartY = cardY + cardH + 70;
+      ctx.font = fontStr(600, isWide() ? 44 : 54);
+      if (isUrdu()) ctx.direction = 'rtl';
+      var rLines = wrapText(ctx, item.reason, W - 200).slice(0, isWide() ? 2 : 4);
+      var rStartY = cardY + cardH + (isWide() ? 56 : 70);
       rLines.forEach(function (line, i) {
-        ctx.fillText(line, W / 2, rStartY + i * 68);
+        ctx.fillText(line, W / 2, rStartY + i * (isWide() ? 56 : 68));
       });
+      ctx.direction = 'ltr';
     }
 
-    drawChannelLogo(ctx, W / 2, H - 262);
+    drawChannelLogo(ctx, W / 2, H - (isWide() ? 168 : 262));
     // Footer: channel name on every screen.
-    var channel = (state.channel || '').trim() || 'One Studio';
+    var channel = (state.channel || state.channelName || '').trim() || channelName();
     ctx.fillStyle = FIN.gold;
     ctx.globalAlpha = 0.45;
     ctx.fillRect(140, H - 150, W - 280, 2);
     ctx.globalAlpha = 1;
-    ctx.font = '700 34px system-ui, sans-serif';
+    ctx.font = fontStr(700, 34);
     ctx.textAlign = 'center';
     var chW = ctx.measureText(channel).width;
     ctx.fillStyle = FIN.gold;
@@ -2914,7 +3300,206 @@
   //   audio: [ { question: AudioBuffer|null, answer: AudioBuffer|null } ],
   //   onProgress(fraction, statusText) }
   // Resolves the same shape as renderVideo.
+  function buildFinanceTimeline(opts) {
+    var items = opts.items || [];
+    var lang = opts.lang === 'en' ? 'en' : 'ur';
+    var F = window.OneStudioFinance;
+    var fp = formatParams(opts);
+    var introSecs = fp.intro;
+    if (opts.introAudio) introSecs = Math.max(fp.intro, 0.8 + opts.introAudio.duration + 0.3);
+    var timeline = [];
+    var t = introSecs;
+    items.forEach(function (item, ii) {
+      var a = (opts.audio && opts.audio[ii]) || {};
+      var qSecs = a.question ? a.question.duration
+        : estimateSpeechSeconds(F.questionSpeech(item, lang, ii));
+      var aSecs = a.answer ? a.answer.duration
+        : Math.max(3, estimateSpeechSeconds(F.answerSpeech(item, lang)));
+      var entry = {
+        item: item, index: ii, start: t,
+        question: { start: t, dur: qSecs, buffer: a.question || null },
+        answer: { start: t + qSecs + fp.gap, dur: aSecs, buffer: a.answer || null }
+      };
+      timeline.push(entry);
+      t = entry.answer.start + aSecs + fp.tail;
+    });
+    var outro = null;
+    if (opts.outroAudio || opts.outroSecs) {
+      var oDur = opts.outroAudio ? 0.3 + opts.outroAudio.duration + 0.5 : opts.outroSecs;
+      outro = { start: t, dur: oDur, buffer: opts.outroAudio || null, voiceAt: t + 0.3 };
+      t += oDur;
+    }
+    return { timeline: timeline, totalSecs: t, introSecs: introSecs,
+             outro: outro, format: fp.format, gapSecs: fp.gap,
+             tailSecs: fp.tail, music: fp.music, lang: lang };
+  }
+  function financeSceneAt(built, elapsed) {
+    if (elapsed < built.introSecs) return { kind: 'intro', entry: built.timeline[0] || null };
+    for (var i = 0; i < built.timeline.length; i++) {
+      var e = built.timeline[i];
+      if (elapsed < e.answer.start) return { kind: 'question', entry: e };
+      if (elapsed < e.answer.start + e.answer.dur + built.tailSecs) {
+        return { kind: 'answer', entry: e };
+      }
+    }
+    if (built.outro && elapsed < built.outro.start + built.outro.dur) {
+      return { kind: 'outro', entry: built.timeline[built.timeline.length - 1] || null };
+    }
+    return { kind: 'answer', entry: built.timeline[built.timeline.length - 1] };
+  }
+  function drawFinanceScene(ctx, opts, built, elapsed) {
+    setCur(opts);
+    var sc = financeSceneAt(built, elapsed);
+    var introT = built.introSecs > 0
+      ? Math.min(elapsed, built.introSecs) / built.introSecs * INTRO_SECS : INTRO_SECS;
+    if (sc.kind === 'intro' || sc.kind === 'outro') {
+      drawIntroFrame(ctx, sc.kind === 'outro' ? INTRO_SECS - 0.05
+        : Math.min(introT, INTRO_SECS - 0.05), opts);
+      return sc;
+    }
+    drawFinanceFrame(ctx, {
+      item: sc.entry.item, index: sc.entry.index,
+      total: (opts.items || []).length, lang: built.lang,
+      phase: sc.kind, channel: opts.channel || opts.channelName || '',
+      channelName: opts.channelName, tagline: opts.tagline,
+      photoImg: opts._photoImg
+    });
+    return sc;
+  }
+  // Offline finance audio: voice placed sample-exactly on the same
+  // timeline the frames use; classic adds the soft bed + answer
+  // ding, fast keeps the ding only. One mixed buffer = exact sync.
+  function mixFinanceAudioOffline(opts, built, sampleRate) {
+    var totalSamples = Math.ceil(built.totalSecs * sampleRate);
+    var left = new Float32Array(totalSamples);
+    var right = new Float32Array(totalSamples);
+    var voiceSpans = [];
+    function place(buffer, atSecs, gain) {
+      if (!buffer) return;
+      voiceSpans.push([atSecs, atSecs + buffer.duration]);
+      var srcRate = buffer.sampleRate;
+      var ch0 = buffer.getChannelData(0);
+      var ch1 = buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : ch0;
+      var start = Math.round(atSecs * sampleRate);
+      var count = Math.floor(buffer.duration * sampleRate);
+      for (var i = 0; i < count; i++) {
+        var pos = i * srcRate / sampleRate;
+        var i0 = Math.floor(pos), frac = pos - i0;
+        var i1 = Math.min(ch0.length - 1, i0 + 1);
+        var o = start + i;
+        if (o >= 0 && o < totalSamples) {
+          left[o] += (ch0[i0] * (1 - frac) + ch0[i1] * frac) * gain;
+          right[o] += (ch1[i0] * (1 - frac) + ch1[i1] * frac) * gain;
+        }
+      }
+    }
+    if (opts.introAudio) place(opts.introAudio, 0.8, 0.95);
+    built.timeline.forEach(function (e) {
+      place(e.question.buffer, e.question.start, 0.95);
+      place(e.answer.buffer, e.answer.start, 0.95);
+    });
+    if (built.outro && built.outro.buffer) place(built.outro.buffer, built.outro.voiceAt, 0.95);
+    if (built.music) {
+      var chords = [[220, 261.63, 329.63], [174.61, 220, 261.63],
+                    [196, 246.94, 293.66], [164.81, 196, 246.94]];
+      var bedGain = 0;
+      for (var n = 0; n < totalSamples; n++) {
+        var secs = n / sampleRate;
+        var inVoice = voiceSpans.some(function (sp) {
+          return secs >= sp[0] - 0.15 && secs <= sp[1] + 0.15;
+        });
+        bedGain += ((inVoice ? 0.016 : 0.042) - bedGain) * 0.0004;
+        var chord = chords[Math.floor(secs / 4) % chords.length];
+        var v = 0;
+        for (var c = 0; c < chord.length; c++) {
+          v += Math.sin(2 * Math.PI * chord[c] * secs + c * 1.3);
+        }
+        v = v / chord.length * bedGain;
+        left[n] += v; right[n] += v;
+      }
+    }
+    built.timeline.forEach(function (e) {
+      var start = Math.round(e.answer.start * sampleRate);
+      var count = Math.floor(0.6 * sampleRate);
+      for (var i = 0; i < count; i++) {
+        var o = start + i;
+        if (o < 0 || o >= totalSamples) continue;
+        var env = Math.exp(-i / (sampleRate * 0.6 * 0.35));
+        var v = Math.sin(2 * Math.PI * 1318.5 * i / sampleRate) * 0.10 * env;
+        left[o] += v; right[o] += v;
+      }
+    });
+    for (var m = 0; m < totalSamples; m++) {
+      left[m] = Math.max(-0.98, Math.min(0.98, left[m]));
+      right[m] = Math.max(-0.98, Math.min(0.98, right[m]));
+    }
+    return { left: left, right: right, sampleRate: sampleRate, totalSamples: totalSamples };
+  }
+  function renderFinanceVideoOffline(opts) {
+    var items = opts.items || [];
+    if (!items.length) return Promise.reject(new Error('No finance items to render.'));
+    var dims = setDims(opts);
+    if (!opts.lang) opts.lang = 'ur';
+    setCur(opts);
+    var built = buildFinanceTimeline(opts);
+    beginRenderState('finance', opts, built.totalSecs, items.length);
+    var slices = [];
+    var introStep = 1 / 15;
+    for (var it = 0; it < built.introSecs; it += introStep) {
+      slices.push([it, Math.min(built.introSecs, it + introStep)]);
+    }
+    built.timeline.forEach(function (e) {
+      slices.push([e.question.start, e.answer.start]);
+      var next = built.timeline[e.index + 1]
+        ? built.timeline[e.index + 1].start
+        : (built.outro ? built.outro.start : built.totalSecs);
+      slices.push([e.answer.start, next]);
+    });
+    if (built.outro) slices.push([built.outro.start, built.totalSecs]);
+    return ensurePhotoBg(opts).then(function () {
+      setCur(opts);
+      return encodeOffline(opts, {
+        width: dims.width, height: dims.height, slices: slices,
+        totalSecs: built.totalSecs, startedAt: performance.now(),
+        timeline: built,
+        audioTrack: built.music ? 'voice+ding+bed (offline mix)'
+                                : 'voice+ding, no music bed (fast, offline mix)',
+        drawAt: function (ctx, elapsed) {
+          var sc = drawFinanceScene(ctx, opts, built, elapsed);
+          return { kind: sc.kind, key: sc.kind === 'answer' || sc.kind === 'question' };
+        },
+        mixAudio: function (sampleRate) {
+          return mixFinanceAudioOffline(opts, built, sampleRate);
+        }
+      });
+    });
+  }
+  // Finance: offline frame-by-frame MP4 first (same WebCodecs path
+  // as quiz, exact sync); realtime WebM only when WebCodecs is
+  // unavailable, and the progress line says so.
   function renderFinanceVideo(opts) {
+    opts = opts || {};
+    setDims(opts); setCur(opts);
+    return ensurePhotoBg(opts).then(function () {
+      setCur(opts);
+      return renderFinanceVideoOffline(opts);
+    }).then(function (result) {
+      if (result) return result;
+      if (isCancelled(opts)) throw cancelledError();
+      reportProgress(opts, 0,
+        'Offline encoder not available in this browser — realtime WebM fallback (sync not guaranteed).');
+      return renderFinanceVideoRealtime(opts);
+    }).catch(function (err) {
+      if (err && err.cancelled) {
+        updateRenderState(null, 'cancelled', 'cancelled');
+        throw err;
+      }
+      reportProgress(opts, 0,
+        'Offline render failed (' + err.message + ') — realtime WebM fallback (sync not guaranteed).');
+      return renderFinanceVideoRealtime(opts);
+    });
+  }
+  function renderFinanceVideoRealtime(opts) {
     return new Promise(function (resolve, reject) {
       var info = getRenderInfo();
       if (!info.mediaRecorder) return reject(new Error('MediaRecorder is not available in this browser.'));
@@ -2922,13 +3507,16 @@
       var items = opts.items || [];
       if (!items.length) return reject(new Error('No finance items to render.'));
       var lang = opts.lang === 'en' ? 'en' : 'ur';
-      var channel = opts.channel || '';
+      opts.lang = lang;
+      var channel = opts.channel || opts.channelName || '';
       var startedAt = performance.now();
       var F = window.OneStudioFinance;
+      var dims = setDims(opts); setCur(opts);
+      beginRenderState('finance-realtime', opts, 0, items.length);
 
       var canvas = document.createElement('canvas');
-      canvas.width = W;
-      canvas.height = H;
+      canvas.width = dims.width;
+      canvas.height = dims.height;
       var ctx = canvas.getContext('2d');
 
       var canvasAttached = false;
@@ -2936,7 +3524,7 @@
         if (canvasAttached && canvas.parentNode) canvas.parentNode.removeChild(canvas);
         canvasAttached = false;
       }
-      canvas.style.cssText = 'position:fixed;right:8px;bottom:8px;width:108px;height:192px;opacity:0.05;pointer-events:none;z-index:1';
+      canvas.style.cssText = 'position:fixed;right:8px;bottom:8px;width:' + (isWide() ? '192px;height:108px' : '108px;height:192px') + ';opacity:0.05;pointer-events:none;z-index:1';
       if (document.body) { document.body.appendChild(canvas); canvasAttached = true; }
 
       var audioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -2977,24 +3565,13 @@
         return Math.max(0, (performance.now() - wallStart) / 1000);
       }
 
-      var timeline = [];
-      var t = INTRO_SECS; // channel intro plays first, every video
-      items.forEach(function (item, ii) {
-        var a = (opts.audio && opts.audio[ii]) || {};
-        var qText = F.questionSpeech(item, lang, ii);
-        var aText = F.answerSpeech(item, lang);
-        var qSecs = a.question ? a.question.duration : estimateSpeechSeconds(qText);
-        var aSecs = a.answer ? a.answer.duration : Math.max(3, estimateSpeechSeconds(aText));
-        var entry = {
-          item: item, index: ii,
-          question: { start: t, dur: qSecs, buffer: a.question || null },
-          answer: { start: t + qSecs, dur: aSecs, buffer: a.answer || null }
-        };
-        timeline.push(entry);
-        t = entry.answer.start + aSecs + 0.4;
-      });
-      var totalSecs = t;
-      var hasVoice = timeline.some(function (e) { return e.question.buffer || e.answer.buffer; });
+      var built = buildFinanceTimeline(opts);
+      var timeline = built.timeline;
+      var introSecs = built.introSecs;
+      var totalSecs = built.totalSecs;
+      lastRenderState.totalSecs = totalSecs;
+      var hasVoice = !!opts.introAudio || !!opts.outroAudio ||
+        timeline.some(function (e) { return e.question.buffer || e.answer.buffer; });
 
       function playBuffer(buffer, when) {
         if (!buffer) return;
@@ -3020,7 +3597,7 @@
 
       function beginRecording() {
         if (settled) return;
-        drawIntroFrame(ctx, 0);
+        setCur(opts); drawIntroFrame(ctx, 0, opts);
         requestAnimationFrame(function () {
           setTimeout(function () {
             if (settled) return;
@@ -3037,10 +3614,14 @@
               startCtxTime = audioCtx.currentTime + 0.25;
               stream = new MediaStream(
                 videoStream.getVideoTracks().concat(audioDest.stream.getAudioTracks()));
+              if (opts.introAudio) playBuffer(opts.introAudio, startCtxTime + 0.8);
               timeline.forEach(function (entry) {
                 playBuffer(entry.question.buffer, startCtxTime + entry.question.start);
                 playBuffer(entry.answer.buffer, startCtxTime + entry.answer.start);
               });
+              if (built.outro && built.outro.buffer) {
+                playBuffer(built.outro.buffer, startCtxTime + built.outro.voiceAt);
+              }
             } else {
               clockMode = 'wall';
               audioMode = hasVoice
@@ -3112,9 +3693,11 @@
             ((recorder && recorder.mimeType) || mimeType || '(none)') + ', chunks: ' + chunks.length +
             ', video track: ' + videoTrackState() + '). Try Chrome on Android or desktop Chrome.'));
         }
+        updateRenderState(1, 'done (realtime WebM)', 'done');
         resolve({
           blob: blob,
           mimeType: blob.type,
+          width: dims.width, height: dims.height,
           renderMs: performance.now() - startedAt,
           durationMs: totalSecs * 1000,
           format: 'webm',
@@ -3166,31 +3749,20 @@
         };
       }
 
-      function frameAt(elapsed) {
-        for (var i = 0; i < timeline.length; i++) {
-          var e = timeline[i];
-          if (elapsed < e.answer.start) return { entry: e, phase: 'question' };
-          if (elapsed < e.answer.start + e.answer.dur) return { entry: e, phase: 'answer' };
-        }
-        var last = timeline[timeline.length - 1];
-        return { entry: last, phase: 'answer' };
-      }
-
       var stopped = false;
       function tick() {
-        var elapsed = elapsedNow();
-        var f = frameAt(elapsed);
-        if (elapsed < INTRO_SECS) drawIntroFrame(ctx, elapsed);
-        else drawFinanceFrame(ctx, {
-          item: f.entry.item, index: f.entry.index, total: items.length,
-          lang: lang, phase: f.phase, channel: channel
-        });
-        if (opts.onProgress) {
-          opts.onProgress(Math.min(1, elapsed / totalSecs),
-            'Rendering number ' + (f.entry.index + 1) + ' of ' + items.length +
-            ' — ' + f.phase + ' (' + Math.round(elapsed) + 's / ' + Math.round(totalSecs) + 's)' +
-            ' · ' + diagText(), diagObject());
+        if (isCancelled(opts)) {
+          updateRenderState(null, 'cancelled', 'cancelled');
+          return fail(cancelledError());
         }
+        var elapsed = elapsedNow();
+        W = dims.width; H = dims.height;
+        var sc = drawFinanceScene(ctx, opts, built, elapsed);
+        var idx = sc.entry ? sc.entry.index : 0;
+        reportProgress(opts, Math.min(1, elapsed / totalSecs),
+          'Realtime WebM fallback — rendering number ' + (idx + 1) + ' of ' + items.length +
+          ' — ' + sc.kind + ' (' + Math.round(elapsed) + 's / ' + Math.round(totalSecs) + 's)' +
+          ' · ' + diagText());
         if (elapsed >= totalSecs && !stopped) {
           stopped = true;
           setTimeout(finalize, 300);
@@ -3202,54 +3774,113 @@
   }
 
   // Static preview frame of one finance item (data URL).
-  function previewFinanceFrameDataURL(item, lang, channel, phase) {
+  function previewFinanceFrameDataURL(item, lang, channel, phase, opts) {
+    opts = opts || {};
+    var dims = setDims(opts);
+    setCur(Object.assign({}, opts, { lang: lang || opts.lang || 'ur',
+      channelName: channel || opts.channelName }));
     var canvas = document.createElement('canvas');
-    canvas.width = W;
-    canvas.height = H;
+    canvas.width = dims.width;
+    canvas.height = dims.height;
     drawFinanceFrame(canvas.getContext('2d'), {
       item: item, index: 0, total: 1, lang: lang || 'ur',
-      phase: phase || 'answer', channel: channel || ''
+      phase: phase || 'answer', channel: channel || '',
+      channelName: opts.channelName, tagline: opts.tagline,
+      photoImg: opts._photoImg
     });
     return canvas.toDataURL('image/png');
+  }
+
+  /* Light single-frame preview: draws ONE frame onto the caller's
+     canvas — no audio, no encode, no voice request. opts:
+     { templateName, design, aspect ('9:16'|'16:9'), lang,
+       channelName, tagline, photoBg (data URL/Image), topic, title,
+       phase ('question'|'countdown'|'answer'), thinkTime,
+       countdownLeft, index, total }
+     Returns the canvas. If photoBg is a data URL that has not
+     loaded yet, the frame redraws itself once the image arrives. */
+  function previewFrame(canvas, question, opts) {
+    opts = opts || {};
+    canvas = canvas || document.createElement('canvas');
+    var dims = setDims(opts);
+    canvas.width = dims.width;
+    canvas.height = dims.height;
+    setCur(opts);
+    var tt = normalizeThinkTime(opts.thinkTime);
+    function draw() {
+      W = dims.width; H = dims.height;
+      setCur(opts);
+      drawFrame(canvas.getContext('2d'),
+        template(opts.templateName || 'Default', opts.design, opts), {
+          question: question,
+          index: opts.index || 0, total: opts.total || 1,
+          topic: opts.topic || '', title: opts.title || opts.topic || '',
+          lang: opts.lang, channelName: opts.channelName || opts.channel,
+          tagline: opts.tagline || opts.introTagline,
+          photoImg: opts._photoImg,
+          phase: opts.phase || 'question',
+          countdownLeft: opts.countdownLeft == null ? tt : opts.countdownLeft,
+          countdownTotal: tt
+        });
+    }
+    draw();
+    if (opts.photoBg && !opts._photoImg) {
+      ensurePhotoBg(opts).then(function (img) { if (img) draw(); });
+    }
+    return canvas;
   }
 
   // Static preview frame of one question (data URL) — used by the
   // Preview button's first paint before the 1-question video is ready.
   // For the Top 100 look the topic doubles as the header title.
-  function previewFrameDataURL(question, templateName, topic, thinkTime, design, phase, countdownLeft) {
-    var canvas = document.createElement('canvas');
-    canvas.width = W;
-    canvas.height = H;
-    var tt = normalizeThinkTime(thinkTime);
-    drawFrame(canvas.getContext('2d'), template(templateName || 'Default', design), {
-      question: question, index: 0, total: 1, topic: topic || '', title: topic || '',
-      phase: phase || 'question',
-      countdownLeft: countdownLeft == null ? tt : countdownLeft,
-      countdownTotal: tt
-    });
+  // Optional 8th arg opts carries aspect/lang/channelName/tagline/
+  // photoBg/optionStyle/timerStyle (see previewFrame).
+  function previewFrameDataURL(question, templateName, topic, thinkTime, design, phase, countdownLeft, opts) {
+    var canvas = previewFrame(document.createElement('canvas'), question,
+      Object.assign({}, opts, {
+        templateName: templateName, topic: topic, title: topic,
+        thinkTime: thinkTime, design: design, phase: phase,
+        countdownLeft: countdownLeft
+      }));
     // JPEG preview: PNG se bohat halki, phone par hang nahi karti.
     return canvas.toDataURL('image/jpeg', 0.85);
   }
 
   window.OneStudioRender = {
-    WIDTH: W,
-    HEIGHT: H,
+    WIDTH: 1080,
+    HEIGHT: 1920,
     templateNames: templateNames,
     templateMeta: templateMeta,
     getRenderInfo: getRenderInfo,
     estimateSpeechSeconds: estimateSpeechSeconds,
     renderVideo: renderVideo,
     renderVideoOffline: renderVideoOffline,
+    renderVideoRealtime: renderVideoRealtime,
     buildTimeline: buildTimeline,
+    buildFinanceTimeline: buildFinanceTimeline,
+    formatParams: formatParams,
+    dimsForAspect: dimsForAspect,
     normalizeThinkTime: normalizeThinkTime,
     offlineSupported: offlineSupported,
+    previewFrame: previewFrame,
     previewFrameDataURL: previewFrameDataURL,
     drawFrame: drawFrame,
     renderFinanceVideo: renderFinanceVideo,
+    renderFinanceVideoOffline: renderFinanceVideoOffline,
+    renderFinanceVideoRealtime: renderFinanceVideoRealtime,
     drawFinanceFrame: drawFinanceFrame,
     previewFinanceFrameDataURL: previewFinanceFrameDataURL,
     drawIntroFrame: drawIntroFrame,
     drawChannelLogo: drawChannelLogo,
-    INTRO_SECS: INTRO_SECS
+    INTRO_SECS: INTRO_SECS,
+    // In-memory progress of the current/last render. NOTE: true
+    // resume across a refresh is impossible for a canvas encode —
+    // this state only reports where a render is/stopped, and
+    // cancelCurrent() (or opts.cancelFlag) stops it cleanly.
+    lastRenderState: lastRenderState,
+    cancelCurrent: function () {
+      if (currentCancelFlag) currentCancelFlag.cancelled = true;
+      updateRenderState(null, 'cancel requested', 'cancelling');
+    }
   };
 })();

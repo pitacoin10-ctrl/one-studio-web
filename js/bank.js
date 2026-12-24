@@ -16,13 +16,23 @@
 
   var STORAGE_KEY = 'one-studio-web-bank-v1';
 
-  // App CSV header, in order.
+  // App CSV header, in order. The first 14 columns are the original
+  // app header, unchanged; class/subject/chapter and the used-tracking
+  // fields are appended after `notes` so old CSVs still import and
+  // old readers simply ignore the extra columns. On import, `class`
+  // and `classLevel` are both accepted, and `topic` is accepted as an
+  // alias of `domain` (domain is the topic).
   var HEADER = [
     'certificate', 'domain', 'objective', 'question',
     'option_a', 'option_b', 'option_c', 'option_d',
     'correct', 'explanation', 'source',
-    'formulanames', 'formulanamesur', 'notes'
+    'formulanames', 'formulanamesur', 'notes',
+    'classLevel', 'subject', 'chapter', 'usedCount', 'lastUsedAt'
   ];
+
+  // Cloudflare Worker bank cap (worker side). The bank itself is not
+  // truncated here; over-cap is surfaced in the status text instead.
+  var CLOUD_CAP = 5000;
 
   /* ---------- CSV parsing (quoted fields, embedded commas/newlines) ---------- */
 
@@ -65,11 +75,69 @@
     return value;
   }
 
+  function textField(value) {
+    return value == null ? '' : String(value).trim();
+  }
+
+  // Every question that enters the bank (CSV, Cloudflare, local cache,
+  // add/edit) goes through here so classLevel/subject/chapter and the
+  // used-tracking fields always exist and survive save/load round-trips.
+  function normalizeQuestion(q) {
+    q = q || {};
+    var used = parseInt(q.usedCount, 10);
+    return {
+      certificate: textField(q.certificate),
+      domain: textField(q.domain || q.topic),
+      objective: textField(q.objective),
+      question: textField(q.question),
+      options: Array.isArray(q.options) ? q.options.map(textField) : [],
+      correct: textField(q.correct).toUpperCase().charAt(0),
+      explanation: textField(q.explanation),
+      source: textField(q.source),
+      formulanames: textField(q.formulanames),
+      formulanamesur: textField(q.formulanamesur),
+      notes: textField(q.notes),
+      classLevel: textField(q.classLevel != null && q.classLevel !== '' ? q.classLevel : q['class']),
+      subject: textField(q.subject),
+      chapter: textField(q.chapter),
+      usedCount: isNaN(used) || used < 0 ? 0 : used,
+      lastUsedAt: textField(q.lastUsedAt)
+    };
+  }
+
+  // Dedupe identity: normalized question + options (in order, because
+  // the correct letter points into them) + correct letter. Case,
+  // punctuation and extra spacing do not make a new question.
+  function normalizeForKey(text) {
+    return String(text == null ? '' : text)
+      .normalize('NFKC')
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .trim()
+      .replace(/\s+/g, ' ');
+  }
+
+  function dedupeKey(q) {
+    return [normalizeForKey(q.question)]
+      .concat((q.options || []).map(normalizeForKey))
+      .concat([String(q.correct || '').toUpperCase()])
+      .join('\u0001');
+  }
+
   function rowsToQuestions(rows) {
     if (!rows.length) return { questions: [], errors: ['Empty file.'] };
-    var header = rows[0].map(function (h) { return h.trim().toLowerCase(); });
+    // Header names match ignoring case, spaces, underscores and hyphens,
+    // so class / classLevel / class_level and usedCount / used_count
+    // all land in the same field. `topic` aliases `domain`.
+    var header = rows[0].map(function (h) {
+      return h.trim().toLowerCase().replace(/[\s_-]+/g, '');
+    });
     var idx = {};
-    HEADER.forEach(function (name) { idx[name] = header.indexOf(name); });
+    HEADER.forEach(function (name) {
+      idx[name] = header.indexOf(name.toLowerCase().replace(/[\s_-]+/g, ''));
+    });
+    if (idx.classLevel < 0) idx.classLevel = header.indexOf('class');
+    if (idx.domain < 0) idx.domain = header.indexOf('topic');
     if (idx.question < 0 || idx.option_a < 0 || idx.correct < 0) {
       return { questions: [], errors: ['Header must include at least question, option_a..option_d, correct.'] };
     }
@@ -89,7 +157,7 @@
       if (options.some(function (o) { return !o; })) {
         errors.push('Row ' + (r + 1) + ': missing option text, skipped.'); continue;
       }
-      questions.push({
+      questions.push(normalizeQuestion({
         certificate: get('certificate'),
         domain: get('domain'),
         objective: get('objective'),
@@ -100,8 +168,13 @@
         source: get('source'),
         formulanames: get('formulanames'),
         formulanamesur: get('formulanamesur'),
-        notes: get('notes')
-      });
+        notes: get('notes'),
+        classLevel: get('classLevel'),
+        subject: get('subject'),
+        chapter: get('chapter'),
+        usedCount: get('usedCount'),
+        lastUsedAt: get('lastUsedAt')
+      }));
     }
     return { questions: questions, errors: errors };
   }
@@ -109,11 +182,13 @@
   function questionsToCSV(questions) {
     var lines = [HEADER.join(',')];
     questions.forEach(function (q) {
+      q = normalizeQuestion(q);
       var vals = [
         q.certificate, q.domain, q.objective, q.question,
         q.options[0], q.options[1], q.options[2], q.options[3],
         q.correct, q.explanation, q.source,
-        q.formulanames, q.formulanamesur, q.notes
+        q.formulanames, q.formulanamesur, q.notes,
+        q.classLevel, q.subject, q.chapter, q.usedCount, q.lastUsedAt
       ];
       lines.push(vals.map(csvEscape).join(','));
     });
@@ -240,21 +315,28 @@
     notifyUpdated();
   }
 
+  function capWarning() {
+    if (bank.length <= CLOUD_CAP) return '';
+    return ' ⚠ Bank mein ' + bank.length + ' sawal hain — Cloudflare par zyada se zyada ' +
+      CLOUD_CAP + ' save hote hain, is se zyada par save fail ho sakta hai.';
+  }
+
   function cloudStatusText() {
+    var warning = capWarning();
     if (!getPassword()) {
-      return '☁ Bank abhi sirf is browser mein hai. Settings mein voice password likhein — phir bank Cloudflare par save hoga aur wahin se show hoga.';
+      return '☁ Bank abhi sirf is browser mein hai. Settings mein voice password likhein — phir bank Cloudflare par save hoga aur wahin se show hoga.' + warning;
     }
-    if (cloud.state === 'loading') return '☁ Cloudflare se bank la raha hoon…';
-    if (cloud.state === 'saving') return '☁ Bank Cloudflare par save ho raha hai…';
+    if (cloud.state === 'loading') return '☁ Cloudflare se bank la raha hoon…' + warning;
+    if (cloud.state === 'saving') return '☁ Bank Cloudflare par save ho raha hai…' + warning;
     if (cloud.state === 'cloud') {
       return '☁ Bank Cloudflare par hai — ' + bank.length + ' sawal wahin se show ho rahe hain.' +
-        (cloud.updatedAt ? ' Aakhri save: ' + new Date(cloud.updatedAt).toLocaleString() + '.' : '');
+        (cloud.updatedAt ? ' Aakhri save: ' + new Date(cloud.updatedAt).toLocaleString() + '.' : '') + warning;
     }
     if (cloud.state === 'error') {
       return '☁ Cloudflare bank: ' + (cloud.message || 'masla aa gaya') +
-        ' Abhi is browser wali copy show ho rahi hai.';
+        ' Abhi is browser wali copy show ho rahi hai.' + warning;
     }
-    return '☁ Bank Cloudflare par save hoga.';
+    return '☁ Bank Cloudflare par save hoga.' + warning;
   }
 
   function workerLogin() {
@@ -302,8 +384,20 @@
 
   function validQuestions(list) {
     if (!Array.isArray(list)) return [];
-    return list.filter(function (q) {
-      return q && q.question && Array.isArray(q.options) && q.options.length === 4 && q.correct;
+    return list
+      .filter(function (q) {
+        return q && q.question && Array.isArray(q.options) && q.options.length === 4 && q.correct;
+      })
+      .map(normalizeQuestion);
+  }
+
+  function sampleQuestions() {
+    return SAMPLE.map(function (q) {
+      var copy = JSON.parse(JSON.stringify(q));
+      copy.classLevel = '9';
+      copy.subject = 'Chemistry';
+      copy.chapter = '';
+      return normalizeQuestion(copy);
     });
   }
 
@@ -315,7 +409,8 @@
   }
 
   function isSampleOnly() {
-    return JSON.stringify(bank) === JSON.stringify(SAMPLE);
+    return JSON.stringify(bank.map(normalizeQuestion)) ===
+      JSON.stringify(sampleQuestions());
   }
 
   function saveLocalCache() {
@@ -430,28 +525,107 @@
     scheduleCloudPush();
   }
 
-  function importCSVText(text) {
-    var result = rowsToQuestions(parseCSV(text));
+  // Import CSV. Default mode is 'merge': new questions are appended
+  // to the existing bank and duplicates (same normalized question +
+  // options + correct, whether already in the bank or repeated inside
+  // the file) are skipped and counted — an import can no longer wipe
+  // the old bank by accident. The bank is replaced only when the
+  // caller explicitly passes { mode: 'replace' }, and even then an
+  // import with no valid questions leaves the bank untouched.
+  // Returns { questions (the bank after import), errors, added,
+  // duplicates, total, warning }.
+  function importCSVText(text, options) {
+    var mode = options && options.mode === 'replace' ? 'replace' : 'merge';
+    var result = rowsToQuestions(parseCSV(String(text || '')));
+    var added = 0;
+    var duplicates = 0;
     if (result.questions.length) {
-      bank = result.questions;
+      var base = mode === 'replace' ? [] : bank.slice();
+      var seen = {};
+      base.forEach(function (q) { seen[dedupeKey(q)] = true; });
+      result.questions.forEach(function (q) {
+        var key = dedupeKey(q);
+        if (seen[key]) { duplicates++; return; }
+        seen[key] = true;
+        base.push(q);
+        added++;
+      });
+      bank = base;
       save();
     }
-    return result;
+    return {
+      questions: bank.slice(),
+      errors: result.errors,
+      added: added,
+      duplicates: duplicates,
+      total: bank.length,
+      warning: capWarning().trim()
+    };
   }
 
   function loadSample() {
-    bank = SAMPLE.map(function (q) { return JSON.parse(JSON.stringify(q)); });
+    bank = sampleQuestions();
     save();
     return bank.slice();
   }
 
   function clear() { bank = []; save(); }
 
-  function add(q) { bank.push(q); save(); return bank.slice(); }
+  function add(q) { bank.push(normalizeQuestion(q)); save(); return bank.slice(); }
 
   function replaceAt(index, q) {
-    if (index >= 0 && index < bank.length) { bank[index] = q; save(); }
+    if (index >= 0 && index < bank.length) {
+      // Fields the caller did not supply at all keep their old values,
+      // so an edit form without class/subject/chapter/used fields does
+      // not erase them.
+      var merged = Object.assign({}, bank[index], q || {});
+      bank[index] = normalizeQuestion(merged);
+      save();
+    }
     return bank.slice();
+  }
+
+  // Delete one question. Returns the removed question, or null when
+  // the index is out of range (bank untouched then).
+  function removeAt(index) {
+    if (!(index >= 0 && index < bank.length)) return null;
+    var removed = bank.splice(index, 1)[0];
+    save();
+    return removed;
+  }
+
+  // Mark questions as used in a video: usedCount + 1 and lastUsedAt =
+  // now, matched by normalized question text (objects or plain strings
+  // both accepted). Returns how many bank entries were updated.
+  function markUsed(questions) {
+    if (!Array.isArray(questions) || !questions.length) return 0;
+    var wanted = {};
+    questions.forEach(function (q) {
+      var key = normalizeForKey(typeof q === 'string' ? q : q && q.question);
+      if (key) wanted[key] = true;
+    });
+    var now = new Date().toISOString();
+    var marked = 0;
+    bank.forEach(function (q) {
+      if (!wanted[normalizeForKey(q.question)]) return;
+      q.usedCount = (parseInt(q.usedCount, 10) || 0) + 1;
+      q.lastUsedAt = now;
+      marked++;
+    });
+    if (marked) save();
+    return marked;
+  }
+
+  // Forget all used-tracking. Returns how many entries had been used.
+  function resetUsed() {
+    var cleared = 0;
+    bank.forEach(function (q) {
+      if (q.usedCount || q.lastUsedAt) cleared++;
+      q.usedCount = 0;
+      q.lastUsedAt = '';
+    });
+    if (bank.length) save();
+    return cleared;
   }
 
   function topics() {
@@ -463,23 +637,83 @@
     return Object.keys(seen).sort();
   }
 
-  function pick(count, topic, shuffle) {
+  // Filter values compare loosely: case/spacing/punctuation do not
+  // matter, and a leading class/chapter word does not either, so
+  // classLevel '9' matches 'Class 9' and chapter '1' matches
+  // 'Chapter 1'.
+  function normalizeFilter(value) {
+    return normalizeForKey(value).replace(/^(class|chapter|ch|unit)\s+/, '');
+  }
+
+  function shuffleInPlace(list) {
+    for (var i = list.length - 1; i > 0; i--) {
+      var j = Math.floor(Math.random() * (i + 1));
+      var tmp = list[i]; list[i] = list[j]; list[j] = tmp;
+    }
+    return list;
+  }
+
+  // pick(count, topic, shuffle[, filters]) — the original signature —
+  // or pick(count, filters) with filters =
+  // { topic, classLevel (or class), subject, chapter, shuffle,
+  //   unusedFirst }. unusedFirst orders least-used first (then
+  // longest-ago used), so repeat videos stop reusing the first
+  // questions; combined with shuffle, each equal-usedCount group is
+  // shuffled internally. Status/verified filtering stays in app.js.
+  function pick(count, topic, shuffle, filters) {
+    if (topic && typeof topic === 'object') {
+      filters = topic;
+      topic = filters.topic;
+      shuffle = filters.shuffle;
+    }
+    filters = filters || {};
+    var wantClass = normalizeFilter(
+      filters.classLevel != null ? filters.classLevel : filters['class']);
+    var wantSubject = normalizeFilter(filters.subject);
+    var wantChapter = normalizeFilter(filters.chapter);
     var pool = bank.filter(function (q) {
-      return !topic || topic === 'All topics' ||
-        (q.domain || q.certificate || 'General') === topic;
+      if (topic && topic !== 'All topics' &&
+          (q.domain || q.certificate || 'General') !== topic) return false;
+      if (wantClass && normalizeFilter(q.classLevel) !== wantClass) return false;
+      if (wantSubject && normalizeFilter(q.subject) !== wantSubject) return false;
+      if (wantChapter && normalizeFilter(q.chapter) !== wantChapter) return false;
+      return true;
     });
-    if (shuffle) {
-      pool = pool.slice();
-      for (var i = pool.length - 1; i > 0; i--) {
-        var j = Math.floor(Math.random() * (i + 1));
-        var tmp = pool[i]; pool[i] = pool[j]; pool[j] = tmp;
+    var unusedFirst = filters.unusedFirst || filters.order === 'unused-first';
+    if (unusedFirst) {
+      pool = pool
+        .map(function (q, i) { return { q: q, i: i }; })
+        .sort(function (a, b) {
+          var usedDiff = (a.q.usedCount || 0) - (b.q.usedCount || 0);
+          if (usedDiff) return usedDiff;
+          var aAt = a.q.lastUsedAt || '';
+          var bAt = b.q.lastUsedAt || '';
+          if (aAt !== bAt) return aAt < bAt ? -1 : 1;
+          return a.i - b.i;
+        })
+        .map(function (entry) { return entry.q; });
+      if (shuffle) {
+        // Shuffle inside each equal-usedCount run only, so unused
+        // questions still come before used ones.
+        var start = 0;
+        while (start < pool.length) {
+          var end = start + 1;
+          while (end < pool.length &&
+                 (pool[end].usedCount || 0) === (pool[start].usedCount || 0)) end++;
+          var group = shuffleInPlace(pool.slice(start, end));
+          for (var g = 0; g < group.length; g++) pool[start + g] = group[g];
+          start = end;
+        }
       }
+    } else if (shuffle) {
+      pool = shuffleInPlace(pool.slice());
     }
     return pool.slice(0, Math.max(1, count || 10));
   }
 
   window.OneStudioBank = {
     HEADER: HEADER,
+    CLOUD_CAP: CLOUD_CAP,
     load: load,
     save: save,
     importCSVText: importCSVText,
@@ -488,9 +722,12 @@
     clear: clear,
     add: add,
     replaceAt: replaceAt,
+    removeAt: removeAt,
+    markUsed: markUsed,
+    resetUsed: resetUsed,
     topics: topics,
     pick: pick,
-    sampleCSV: function () { return questionsToCSV(SAMPLE); },
+    sampleCSV: function () { return questionsToCSV(sampleQuestions()); },
     syncFromCloud: syncFromCloud,
     syncIfStale: syncIfStale,
     pushToCloud: pushToCloud,

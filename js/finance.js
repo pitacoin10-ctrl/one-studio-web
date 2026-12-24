@@ -1,11 +1,14 @@
 /* One Studio Web — Finance "Number Questions" mode (2026-12-10).
-   Owner plan (PLAN-FINANCE-NUMBER-WEB.md): one video = 8-10 short
-   questions, each a different topic; question -> big number -> one
-   line reason. Two language sets, same template: Urdu/Roman + rupees
-   (Pakistan channel) and English + dollars (America channel).
+   Owner plan (PLAN-FINANCE-NUMBER-WEB.md): one video = 8-20 short
+   questions (8 minimum guidance, 20 maximum so the voice can go
+   through the Gemini batch route), each a different topic;
+   question -> big number -> one line reason. Two language sets,
+   same template: Urdu/Roman + rupees (Pakistan channel) and
+   English + dollars (America channel).
    Template: navy bg #0a2346, gold #f0b428 accents, white text.
    Voice: the existing Gemini-key TTS path reads question then
-   answer+reason; silent preview works without a key (same as quiz).
+   answer+reason (batchSegments gives the alternating segment texts
+   for one batch request); silent preview works without a key.
    This file is data + narration only — the canvas drawing and the
    recorder live in render.js (drawFinanceFrame / renderFinanceVideo),
    the wiring in app.js. No video is made here.
@@ -22,7 +25,7 @@
 
   var STORAGE_KEY = 'one-studio-web-finance-v1';
 
-  var MAX_ITEMS = 10;
+  var MAX_ITEMS = 20;
   var MIN_ITEMS = 8;
 
   // One item, one language set:
@@ -82,6 +85,20 @@
     return 'The answer is ' + item.number + '. ' + item.reason;
   }
 
+  // Segment texts for the Gemini batch voice route: question, answer,
+  // question, answer … in item order, exactly the strings
+  // questionSpeech/answerSpeech produce, so batch and single voice
+  // say the same thing. The caller groups these into batch requests
+  // and maps clips back by position (item i = segments 2i, 2i+1).
+  function batchSegments(items, lang) {
+    var segments = [];
+    (items || []).forEach(function (item, i) {
+      segments.push(questionSpeech(item, lang, i));
+      segments.push(answerSpeech(item, lang));
+    });
+    return segments;
+  }
+
   function loadState() {
     try {
       var saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
@@ -112,6 +129,7 @@
     pillLabel: pillLabel,
     questionSpeech: questionSpeech,
     answerSpeech: answerSpeech,
+    batchSegments: batchSegments,
     loadState: loadState,
     saveState: saveState
   };
