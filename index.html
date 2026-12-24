@@ -198,8 +198,10 @@
         <button type="button" class="btn" id="addQuestionBtn">+&nbsp; Add Question</button>
         <button type="button" class="btn" id="loadSampleBtn">Load sample set (10)</button>
         <button type="button" class="btn danger" id="clearBankBtn">Clear bank</button>
+        <button type="button" class="btn" id="bankCloudRefreshBtn">☁ Cloudflare se refresh</button>
       </div>
       <p class="muted" id="bankSummary">0 questions in the bank.</p>
+      <p class="muted" id="bankCloudStatus"></p>
       <p class="hint">CSV header: certificate,domain,objective,question,option_a,option_b,option_c,option_d,correct,explanation,source,formulanames,formulanamesur,notes</p>
 
       <div class="card" id="addQuestionCard" hidden>
@@ -446,9 +448,9 @@
 
 <script src="js/narration.js"></script>
 <script src="js/gemini.js?v=models-20261224"></script>
-<script src="js/bank.js?v=mockv5-20261224"></script>
+<script src="js/bank.js?v=bank-cloudflare-20261224"></script>
 <script src="js/finance.js"></script>
 <script src="js/render.js?v=design-studio-20261224"></script>
-<script src="js/app.js?v=design-studio-20261224"></script>
+<script src="js/app.js?v=bank-cloudflare-20261224"></script>
 </body>
 </html>

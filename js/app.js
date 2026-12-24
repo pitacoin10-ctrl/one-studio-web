@@ -86,6 +86,7 @@
     var map = reviewMap();
     map[questionKey(q)] = status;
     saveJSON(REVIEW_KEY, map);
+    Bank.save(); // review faisla bhi Cloudflare bank ke saath jata hai
   }
   function videoHistory() { return loadJSON(VIDEOS_KEY, []); }
   function addVideoHistory(entry) {
@@ -571,6 +572,7 @@
     $('bankSummary').textContent = Bank.count + ' question' + (Bank.count === 1 ? '' : 's') +
       ' · ' + topicCount + ' topic' + (topicCount === 1 ? '' : 's') +
       (rows.length !== Bank.count ? ' · showing ' + rows.length : '') + '.';
+    if ($('bankCloudStatus')) $('bankCloudStatus').textContent = Bank.cloudStatusText();
     var list = $('bankRows');
     list.innerHTML = '';
     if (!rows.length) {
@@ -876,6 +878,8 @@
     $('sheetBackdrop').hidden = true;
     $('mainScroll').scrollTop = 0;
     if (name === 'dashboard') renderDashboard();
+    if (name === 'bank') { renderBank(); Bank.syncIfStale(); }
+    if (name === 'review') renderReview();
     if (name === 'videos') renderVideos();
     if (name === 'design') {
       // Design khulte hi Template tab, selected template wale page par.
@@ -1696,8 +1700,23 @@
       Gemini.setVoice($('voiceSelect').value);
       Gemini.setModel($('modelSelect').value);
       refreshKeyBoxes();
+      Bank.syncFromCloud(); // password lagte hi bank Cloudflare se aata hai
       toast('Settings save ho gayin.');
     });
+    window.addEventListener('one-studio-bank-updated', function () {
+      renderBank();
+      renderDashboard();
+      renderTopicList();
+      updateQuestionsRow();
+    });
+    if ($('bankCloudRefreshBtn')) {
+      $('bankCloudRefreshBtn').addEventListener('click', function () {
+        Bank.syncFromCloud().then(function (ok) {
+          toast(ok ? 'Bank Cloudflare se aa gaya — ' + Bank.count + ' sawal.'
+                   : 'Cloudflare bank nahi aaya. ' + Bank.cloudStatusText());
+        });
+      });
+    }
     // Bank toolbar / selection
     $('bankSearch').addEventListener('input', function () {
       bankSearchText = $('bankSearch').value;
@@ -1915,11 +1934,13 @@
       $('csvFile').value = '';
     });
     $('loadSampleBtn').addEventListener('click', function () {
+      if (!window.confirm('Sample set load karne se maujooda bank badal jayega — Cloudflare wala bank bhi. Pakka?')) return;
       Bank.loadSample();
       renderBank();
       toast('Sample set loaded — 10 Class 9 Chemistry questions.');
     });
     $('clearBankBtn').addEventListener('click', function () {
+      if (!window.confirm('Poora bank clear ho jayega — Cloudflare wala bank bhi. Pakka?')) return;
       Bank.clear();
       renderBank();
       toast('Bank cleared.');

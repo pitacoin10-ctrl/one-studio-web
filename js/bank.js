@@ -1,7 +1,15 @@
 /* One Studio Web v1 — question bank.
-   CSV import (same header as the Android app CSVs), localStorage
-   persistence, and a built-in sample set of 10 Class 9 Chemistry
-   questions so the app works with no import. No dependencies. */
+   CSV import (same header as the Android app CSVs) and a built-in
+   sample set of 10 Class 9 Chemistry questions so the app works
+   with no import. No dependencies.
+   Owner order 2026-12-24: bank Cloudflare par ho, wahin se questions
+   show hon. Asal bank ab Cloudflare Worker (one-studio-voice) ke
+   /bank par save hota hai — voice password lazmi hai. Page khulte
+   hi bank Cloudflare se aa kar show hota hai, aur har change
+   (import/add/edit/clear/review) wapas Cloudflare save ho jata hai,
+   is liye doosri device/browser par bhi wohi bank milta hai.
+   localStorage wali copy sirf cache hai: foran show karne aur
+   offline ke liye. Password na ho to bank sirf local rehta hai. */
 
 (function () {
   'use strict';
@@ -193,21 +201,233 @@
 
   var bank = []; // array of question objects, as above
 
+  /* ---------- Cloudflare bank (asal bank wahin hai) ---------- */
+
+  var WORKER_URL = 'https://one-studio-voice.shahid-saaqib.workers.dev';
+  // Wohi password/token jo voice ke liye Settings mein likha jata hai
+  // (js/gemini.js wali hi localStorage keys).
+  var PASSWORD_STORAGE = 'one-studio-web-voice-password';
+  var TOKEN_STORAGE = 'one-studio-web-voice-token';
+  var REVIEW_STORAGE = 'one-studio-web-review-v1';
+
+  var cloud = {
+    state: 'local', // local | loading | cloud | saving | error
+    message: '',
+    updatedAt: '',   // Cloudflare par aakhri save ka waqt
+    ready: false,    // pehla Cloudflare load khatam ho gaya
+    lastSyncAt: 0,
+    dirtyWhileLoading: false
+  };
+  var pushTimer = null;
+  var pushInFlight = false;
+  var pushAgain = false;
+
+  function getPassword() {
+    try { return localStorage.getItem(PASSWORD_STORAGE) || ''; } catch (e) { return ''; }
+  }
+
+  function notifyUpdated() {
+    try {
+      window.dispatchEvent(new CustomEvent('one-studio-bank-updated', {
+        detail: { state: cloud.state, count: bank.length }
+      }));
+    } catch (e) { /* purana browser */ }
+  }
+
+  function setCloudState(state, message) {
+    cloud.state = state;
+    cloud.message = message || '';
+    notifyUpdated();
+  }
+
+  function cloudStatusText() {
+    if (!getPassword()) {
+      return '☁ Bank abhi sirf is browser mein hai. Settings mein voice password likhein — phir bank Cloudflare par save hoga aur wahin se show hoga.';
+    }
+    if (cloud.state === 'loading') return '☁ Cloudflare se bank la raha hoon…';
+    if (cloud.state === 'saving') return '☁ Bank Cloudflare par save ho raha hai…';
+    if (cloud.state === 'cloud') {
+      return '☁ Bank Cloudflare par hai — ' + bank.length + ' sawal wahin se show ho rahe hain.' +
+        (cloud.updatedAt ? ' Aakhri save: ' + new Date(cloud.updatedAt).toLocaleString() + '.' : '');
+    }
+    if (cloud.state === 'error') {
+      return '☁ Cloudflare bank: ' + (cloud.message || 'masla aa gaya') +
+        ' Abhi is browser wali copy show ho rahi hai.';
+    }
+    return '☁ Bank Cloudflare par save hoga.';
+  }
+
+  function workerLogin() {
+    var cached = '';
+    try { cached = localStorage.getItem(TOKEN_STORAGE) || ''; } catch (e) { /* blocked */ }
+    if (cached) return Promise.resolve(cached);
+    return fetch(WORKER_URL + '/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: getPassword() })
+    }).then(function (resp) {
+      return resp.json().catch(function () { return {}; }).then(function (json) {
+        if (!resp.ok || !json.token) throw new Error(json.error || ('Login HTTP ' + resp.status));
+        try { localStorage.setItem(TOKEN_STORAGE, json.token); } catch (e) { /* blocked */ }
+        return json.token;
+      });
+    });
+  }
+
+  function workerBankCall(method, body) {
+    function attempt(token) {
+      return fetch(WORKER_URL + '/bank', {
+        method: method,
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+        body: body ? JSON.stringify(body) : undefined
+      }).then(function (resp) {
+        return resp.json().catch(function () { return {}; }).then(function (json) {
+          if (!resp.ok) {
+            var err = new Error(json.error || ('Bank server HTTP ' + resp.status));
+            err.status = resp.status;
+            throw err;
+          }
+          return json;
+        });
+      });
+    }
+    return workerLogin().then(function (token) {
+      return attempt(token).catch(function (err) {
+        if (err.status !== 401) throw err;
+        try { localStorage.removeItem(TOKEN_STORAGE); } catch (e) { /* blocked */ }
+        return workerLogin().then(attempt);
+      });
+    });
+  }
+
+  function validQuestions(list) {
+    if (!Array.isArray(list)) return [];
+    return list.filter(function (q) {
+      return q && q.question && Array.isArray(q.options) && q.options.length === 4 && q.correct;
+    });
+  }
+
+  function readReview() {
+    try {
+      var parsed = JSON.parse(localStorage.getItem(REVIEW_STORAGE) || '{}');
+      return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+    } catch (e) { return {}; }
+  }
+
+  function isSampleOnly() {
+    return JSON.stringify(bank) === JSON.stringify(SAMPLE);
+  }
+
+  function saveLocalCache() {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(bank)); } catch (e) { /* storage full/blocked */ }
+  }
+
+  // Bank Cloudflare par bhejo (thoda ruk kar, taake lagatar changes
+  // ek hi save mein jayen). Pehla Cloudflare load khatam honay se
+  // pehle push nahi hota — warna khaali/sample local copy asal
+  // Cloudflare bank ko mita sakti thi.
+  function scheduleCloudPush() {
+    if (!getPassword()) return;
+    if (!cloud.ready) { cloud.dirtyWhileLoading = true; return; }
+    if (pushTimer) clearTimeout(pushTimer);
+    pushTimer = setTimeout(pushToCloud, 800);
+  }
+
+  function pushToCloud() {
+    pushTimer = null;
+    if (!getPassword() || !cloud.ready) return Promise.resolve(false);
+    if (pushInFlight) { pushAgain = true; return Promise.resolve(false); }
+    pushInFlight = true;
+    setCloudState('saving');
+    return workerBankCall('POST', { questions: bank, review: readReview() })
+      .then(function (json) {
+        cloud.updatedAt = json.updatedAt || cloud.updatedAt;
+        cloud.lastSyncAt = Date.now();
+        setCloudState('cloud');
+        return true;
+      })
+      .catch(function (err) {
+        setCloudState('error', err.message);
+        return false;
+      })
+      .then(function (ok) {
+        pushInFlight = false;
+        if (pushAgain) { pushAgain = false; scheduleCloudPush(); }
+        return ok;
+      });
+  }
+
+  // Cloudflare se bank lao aur show karo. Cloudflare khaali ho aur
+  // is browser mein asal bank ho to pehli dafa wohi bank Cloudflare
+  // par chala jata hai (migration) — sample set nahi bheja jata.
+  function syncFromCloud() {
+    if (!getPassword()) {
+      setCloudState('local');
+      return Promise.resolve(false);
+    }
+    setCloudState('loading');
+    return workerBankCall('GET')
+      .then(function (json) {
+        var firstLoad = !cloud.ready;
+        cloud.ready = true;
+        if (json.exists) {
+          if (firstLoad && cloud.dirtyWhileLoading && bank.length && !isSampleOnly()) {
+            // Load ke doran owner ne local bank badal diya tha —
+            // usi ko Cloudflare par bhejo, purana wapas na lao.
+            cloud.dirtyWhileLoading = false;
+            return pushToCloud();
+          }
+          bank = validQuestions(json.questions);
+          if (json.review && typeof json.review === 'object') {
+            try { localStorage.setItem(REVIEW_STORAGE, JSON.stringify(json.review)); } catch (e) { /* blocked */ }
+          }
+          cloud.updatedAt = json.updatedAt || '';
+          cloud.lastSyncAt = Date.now();
+          saveLocalCache();
+          setCloudState('cloud');
+          return true;
+        }
+        // Cloudflare par abhi bank nahi hai.
+        cloud.updatedAt = '';
+        if (bank.length && !isSampleOnly()) return pushToCloud();
+        cloud.lastSyncAt = Date.now();
+        setCloudState('cloud');
+        return true;
+      })
+      .catch(function (err) {
+        // ready nahi hota: jab tak Cloudflare bank parha na jaye,
+        // local copy us par nahi bheji jati (asal bank mit sakta tha).
+        // Bank screen dobara khulne / Refresh par phir koshish hogi.
+        cloud.lastSyncAt = Date.now();
+        setCloudState('error', err.message);
+        return false;
+      });
+  }
+
+  // Bank screen khulne par: aakhri sync ko minute se zyada ho gaya
+  // ho to Cloudflare se taza bank le ao (doosri device ki tabdeeli).
+  function syncIfStale() {
+    if (!getPassword() || cloud.state === 'loading' || cloud.state === 'saving') return;
+    if (Date.now() - cloud.lastSyncAt > 60000) syncFromCloud();
+  }
+
   function load() {
     try {
       var raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         var parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) bank = parsed.filter(function (q) {
-          return q && q.question && Array.isArray(q.options) && q.options.length === 4 && q.correct;
-        });
+        if (Array.isArray(parsed)) bank = validQuestions(parsed);
       }
     } catch (e) { bank = []; }
+    // Cache foran show hota hai; asal bank Cloudflare se aa kar
+    // us ki jagah le leta hai (event se screen refresh ho jati hai).
+    if (getPassword()) syncFromCloud();
     return bank.slice();
   }
 
   function save() {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(bank)); } catch (e) { /* storage full/blocked */ }
+    saveLocalCache();
+    scheduleCloudPush();
   }
 
   function importCSVText(text) {
@@ -271,6 +491,11 @@
     topics: topics,
     pick: pick,
     sampleCSV: function () { return questionsToCSV(SAMPLE); },
+    syncFromCloud: syncFromCloud,
+    syncIfStale: syncIfStale,
+    pushToCloud: pushToCloud,
+    cloudStatusText: cloudStatusText,
+    get cloudState() { return cloud.state; },
     get all() { return bank.slice(); },
     get count() { return bank.length; }
   };
