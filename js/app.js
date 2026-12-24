@@ -33,7 +33,7 @@
     classLevel: '',
     subject: '',
     chapter: '',
-    channelName: 'Money Quiz',
+    channelName: '', // khali = content ke mutabiq khud (Exam/Money)
     tagline: '',
     lang: 'en',
     photoBg: '',
@@ -312,6 +312,25 @@
     if (subjects.length === 1) return subjects[0];
     return 'Quiz';
   }
+  // Channel naam content ke mutabiq (owner 2026-12-24): exam/class/
+  // subject sawal par "Exam Quiz", money/finance/real-estate/
+  // insurance par "Money Quiz", galat naam kabhi nahi. User ne apna
+  // alag naam likha ho to wohi rehta hai.
+  function channelForContent(questions, topic, explicit) {
+    var name = String(explicit == null ? ui.channelName : explicit).trim();
+    var known = ['', 'money quiz', 'exam quiz', 'one studio', 'one studio web'];
+    if (known.indexOf(name.toLowerCase()) < 0) return name;
+    var list = (questions || []).filter(Boolean);
+    var text = [topic || ''].concat(list.map(function (q) {
+      return [q.domain, q.certificate, q.subject, q.classLevel, q.source, q.topic]
+        .filter(Boolean).join(' ');
+    })).join(' ').toLowerCase();
+    var money = /real estate|insurance|personal finance|finance|credit score|debt|budget|mortgage|money quiz|banking|loan|invest/.test(text);
+    var exam = /class\s*\d|chemistry|physics|biology|mathematics|math|english|urdu|islamiat|pakistan studies|computer science|general science|board|exam|chapter/.test(text) ||
+      list.some(function (q) { return q.classLevel || q.subject; });
+    if (money && !exam) return 'Money Quiz';
+    return 'Exam Quiz';
+  }
   function langOf(q) {
     var d = String((q && q.domain) || '');
     if (/\(Urdu\)\s*$/.test(d)) return 'ur';
@@ -519,12 +538,12 @@
     }
     return '';
   }
-  function renderOptsBase() {
+  function renderOptsBase(questions, topic) {
     return {
       format: ui.format === 'classic' ? 'classic' : 'fast',
       aspect: ui.aspect === '16:9' ? '16:9' : '9:16',
       lang: ui.lang === 'ur' ? 'ur' : 'en',
-      channelName: (ui.channelName || '').trim() || 'Money Quiz',
+      channelName: channelForContent(questions, topic),
       tagline: (ui.tagline || '').trim(),
       photoBg: ui.photoBg || '',
       optionStyle: ui.design.optStyle || '',
@@ -1121,7 +1140,7 @@
   function youtubePackFor(entry) {
     var topic = entry.topic || 'Quiz';
     var count = entry.count || (entry.questions ? entry.questions.length : 0);
-    var channel = entry.channelName || ui.channelName || 'Money Quiz';
+    var channel = entry.kind === 'finance' ? channelForContent(null, 'Finance', entry.channelName || entry.channel) : channelForContent(entry.questions, entry.topic, entry.channelName);
     var title = entry.title || (topic + ' — ' + count + ' Practice Questions');
     if (entry.kind !== 'finance' && title.length < 30) {
       title += ' | ' + channel;
@@ -1191,10 +1210,10 @@
         finImg.onerror = function () { toast('Thumbnail nahi bana.', true); };
         finImg.src = Render.previewFinanceFrameDataURL(entry.items[0],
           entry.lang || finState.lang,
-          entry.channelName || entry.channel || ui.channelName,
+          channelForContent(null, 'Finance', entry.channelName || entry.channel),
           'question', {
             aspect: '16:9', lang: entry.lang || finState.lang,
-            channelName: entry.channelName || entry.channel,
+            channelName: channelForContent(null, 'Finance', entry.channelName || entry.channel),
             tagline: entry.tagline || ui.tagline,
             photoBg: ui.photoBg || ''
           });
@@ -1204,11 +1223,11 @@
     if (q && Render.previewFrame) {
       try {
         var frame = Render.previewFrame(document.createElement('canvas'), q,
-          Object.assign(renderOptsBase(), {
+          Object.assign(renderOptsBase(entry.questions, entry.topic), {
             aspect: '16:9', templateName: entry.template || ui.template,
             design: entry.design || ui.design, topic: entry.topic || '',
             thinkTime: entry.thinkTime || ui.thinkTime,
-            channelName: entry.channelName || ui.channelName,
+            channelName: channelForContent(entry.questions, entry.topic, entry.channelName),
             tagline: entry.tagline || ui.tagline, phase: 'question',
             index: 0, total: entry.count || 1
           }));
@@ -1235,7 +1254,7 @@
     });
     ctx.font = '700 40px system-ui, sans-serif';
     ctx.fillStyle = '#f5b301';
-    ctx.fillText(entry.channelName || ui.channelName || 'Money Quiz', 640, 180);
+    ctx.fillText(channelForContent(entry.questions, entry.topic, entry.channelName), 640, 180);
     finish();
   }
 
@@ -1852,7 +1871,7 @@
       subject: subjects.length === 1 ? subjects[0] : '',
       chapter: chapters.length === 1 ? chapters[0] : '',
       lang: langs.length === 1 ? langs[0] : '',
-      channelName: ui.channelName || '',
+      channelName: channelForContent(questions, topics.length === 1 ? topics[0] : ''),
       tagline: ui.tagline || '',
       thinkTime: ui.thinkTime,
       questionsPerRequest: ui.questionsPerRequest,
@@ -2310,7 +2329,7 @@
     list.forEach(function (v) {
       var card = document.createElement('div');
       card.className = 'video-card';
-      card.innerHTML = '<div class="thumb">' + esc(v.channelName || 'MONEY QUIZ') + '<br/>' + esc(v.topic || 'Quiz') + '</div>' +
+      card.innerHTML = '<div class="thumb">' + esc(channelForContent(v.questions, v.topic, v.channelName).toUpperCase()) + '<br/>' + esc(v.topic || 'Quiz') + '</div>' +
         '<b>' + esc(v.title || v.topic || 'Quiz video') + '</b>' +
         '<div class="meta">' + (Number(v.count) || 0) + ' sawal · ' + esc(v.template || '') +
         (v.aspect ? ' · ' + esc(v.aspect) : '') +
@@ -2466,7 +2485,7 @@
     if (img && q) {
       try {
         img.src = Render.previewFrameDataURL(q, ui.template, topic, ui.thinkTime, ui.design,
-          'question', ui.thinkTime, Object.assign(renderOptsBase(), {
+          'question', ui.thinkTime, Object.assign(renderOptsBase(picked, topic), {
             index: previewIndex % Math.max(1, picked.length),
             total: Math.max(1, picked.length)
           }));
@@ -2875,7 +2894,7 @@
   // proven 5+5 fallback hai. Lambay text wala batch chhota ho
   // jata hai taake generation adhoori na aaye.
   function introText(questions, topic) {
-    var channel = (ui.channelName || '').trim() || 'Money Quiz';
+    var channel = channelForContent(questions, topic);
     if (ui.lang === 'ur') {
       return channel + ' mein khush aamdeed! ' + questions.length +
         ' sawal hain. Timer khatam honay se pehle apna jawab chunein. Shuru karte hain.';
@@ -2884,8 +2903,8 @@
     return 'Welcome to ' + channel + '! ' + questions.length + ' ' + label +
       'practice questions. Choose your answer before the timer ends. Let\'s begin.';
   }
-  function outroText() {
-    var channel = (ui.channelName || '').trim() || 'Money Quiz';
+  function outroText(questions, topic) {
+    var channel = channelForContent(questions, topic);
     if (ui.lang === 'ur') {
       return 'Quiz khatam ho gaya. Aap ke kitne jawab sahi hue? ' +
         'Comments mein apna score batayen aur ' + channel + ' ko subscribe karein!';
@@ -2893,12 +2912,14 @@
     return 'That is the end of today\'s quiz. How many did you get right? ' +
       'Tell us your score in the comments, and subscribe for the next ' + channel + '!';
   }
-  function introTagline(topic) {
+  function introTagline(topic, questions) {
     if ((ui.tagline || '').trim()) return ui.tagline.trim();
-    if (topic && topic !== 'All topics') {
+    if (topic && topic !== 'All topics' && topic !== 'Quiz') {
       return topic.toUpperCase() + ' \u2022 PRACTICE QUESTIONS';
     }
-    return 'CREDIT SCORE \u2022 DEBT \u2022 BUDGETING';
+    return channelForContent(questions, topic) === 'Money Quiz'
+      ? 'CREDIT SCORE \u2022 DEBT \u2022 BUDGETING'
+      : 'PRACTICE QUESTIONS';
   }
 
   var VOICE_BATCH_MAX_CHARS = 2100; // 5 sawal wali proven hadd
@@ -2918,7 +2939,7 @@
     for (var qi = start; qi < end; qi++) {
       questionParts(questions, qi).forEach(function (part) { segments.push(part); });
     }
-    if (end === questions.length) segments.push({ kind: 'outro', qi: -1, text: outroText() });
+    if (end === questions.length) segments.push({ kind: 'outro', qi: -1, text: outroText(questions, topic) });
     return segments;
   }
 
@@ -2938,7 +2959,7 @@
         text: parts.map(function (part) { return part.text; }).join(' <long pause> ')
       });
     }
-    if (end === questions.length) segments.push({ kind: 'outro', qi: -1, text: outroText() });
+    if (end === questions.length) segments.push({ kind: 'outro', qi: -1, text: outroText(questions, topic) });
     return segments;
   }
 
@@ -3145,7 +3166,7 @@
       questionsPerRequest: ui.questionsPerRequest,
       pickMode: ui.pickMode, includeDraft: ui.includeDraft, alpMode: ui.alpMode,
       classLevel: resultMeta.classLevel, subject: resultMeta.subject, chapter: resultMeta.chapter,
-      channelName: ui.channelName, tagline: ui.tagline, lang: ui.lang,
+      channelName: channelForContent(questions, resultTopic), tagline: ui.tagline, lang: ui.lang,
       speakLetter: ui.speakLetter, speakNumber: ui.speakNumber,
       speakOptions: ui.speakOptions, top100Title: ui.top100Title,
       questions: JSON.parse(JSON.stringify(questions)),
@@ -3213,13 +3234,13 @@
       });
     }
     return prep.then(function () {
-      return Render.renderVideo(Object.assign(renderOptsBase(), {
+      return Render.renderVideo(Object.assign(renderOptsBase(questions, topic), {
         questions: questions,
         topic: topic,
         introAudio: introAudio,
         outroAudio: outroAudio,
-        introTagline: introTagline(topic),
-        tagline: (ui.tagline || '').trim() || introTagline(topic),
+        introTagline: introTagline(topic, questions),
+        tagline: (ui.tagline || '').trim() || introTagline(topic, questions),
         title: ui.top100Title,
         templateName: ui.template,
         design: ui.design,
@@ -3305,7 +3326,7 @@
     var en = Fin.parseItems(finState.textEn).items;
     return {
       version: 1,
-      channel: finState.channel || 'One Studio',
+      channel: channelForContent(null, 'Finance', finState.channel),
       language: finState.lang,
       itemsUr: ur,
       itemsEn: en
@@ -3433,8 +3454,8 @@
       topic: 'Finance', count: items.length, template: 'Finance',
       items: JSON.parse(JSON.stringify(items)),
       lang: finState.lang,
-      channel: finState.channel || ui.channelName || 'One Studio',
-      channelName: finState.channel || ui.channelName || 'One Studio',
+      channel: channelForContent(null, 'Finance', finState.channel),
+      channelName: channelForContent(null, 'Finance', finState.channel),
       tagline: ui.tagline, format: ui.finFormat, aspect: ui.finAspect,
       durationSec: result.durationMs / 1000,
       date: new Date().toLocaleDateString(),
@@ -3502,8 +3523,8 @@
       return Render.renderFinanceVideo({
         items: items,
         lang: finState.lang,
-        channel: finState.channel || ui.channelName || 'One Studio',
-        channelName: finState.channel || ui.channelName || 'One Studio',
+        channel: channelForContent(null, 'Finance', finState.channel),
+        channelName: channelForContent(null, 'Finance', finState.channel),
         tagline: ui.tagline || '',
         format: ui.finFormat,
         aspect: ui.finAspect,
@@ -3639,7 +3660,7 @@
       function frame(phase, countdownLeft) {
         try {
           img.src = Render.previewFrameDataURL(q, ui.template, topic,
-            ui.thinkTime, ui.design, phase, countdownLeft, renderOptsBase());
+            ui.thinkTime, ui.design, phase, countdownLeft, renderOptsBase(picked, topic));
         } catch (e) { /* preview is best-effort */ }
       }
       btn.innerHTML = '■&nbsp; Stop';
@@ -4260,7 +4281,7 @@
       var topic = videoTopicFor(picked);
       try {
         var canvas = Render.previewFrame(document.createElement('canvas'), q,
-          Object.assign(renderOptsBase(), {
+          Object.assign(renderOptsBase(picked, topic), {
             templateName: ui.template, design: ui.design, topic: topic,
             title: ui.top100Title, thinkTime: ui.thinkTime, phase: 'question',
             index: previewIndex % picked.length, total: picked.length
@@ -4482,9 +4503,9 @@
       try {
         var img = $('finLightPreview');
         img.src = Render.previewFinanceFrameDataURL(parsed.items[0], finState.lang,
-          finState.channel || ui.channelName || 'One Studio', 'question', {
+          channelForContent(null, 'Finance', finState.channel), 'question', {
             aspect: ui.finAspect, lang: finState.lang,
-            channelName: finState.channel || ui.channelName,
+            channelName: channelForContent(null, 'Finance', finState.channel),
             tagline: ui.tagline, photoBg: ui.photoBg || ''
           });
         img.hidden = false;

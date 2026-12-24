@@ -58,13 +58,19 @@
     return i >= 0 ? letterFor(i) : String((q && q.correct) || '');
   }
   function channelName() {
-    return (CUR.channelName || '').trim() ||
-      (isUrdu() ? '\u0645\u0646\u06cc \u06a9\u0648\u0626\u0632' : 'MONEY QUIZ'); // منی کوئز
+    // Content ke mutabiq naam app.js se aata hai (exam = Exam Quiz,
+    // money = Money Quiz). Yahan koi naam na mile to generic exam
+    // naam, galat Money Quiz kabhi nahi (owner 2026-12-24).
+    return (CUR.channelName || '').trim() || 'EXAM QUIZ';
   }
   function channelTagline() {
-    return (CUR.tagline || '').trim() || (isUrdu()
+    if ((CUR.tagline || '').trim()) return CUR.tagline.trim();
+    if (/money/i.test(channelName())) return isUrdu()
       ? '\u06a9\u0631\u06cc\u0688\u0679 \u0627\u0633\u06a9\u0648\u0631  \u2022  \u0642\u0631\u0636  \u2022  \u0628\u062c\u0679'
-      : 'CREDIT SCORE  \u2022  DEBT  \u2022  BUDGETING');
+      : 'CREDIT SCORE  \u2022  DEBT  \u2022  BUDGETING';
+    return isUrdu()
+      ? '\u067e\u0631\u06cc\u06a9\u0679\u0633 \u0633\u0648\u0627\u0644\u0627\u062a'
+      : 'PRACTICE QUESTIONS';
   }
   function dimsForAspect(aspect) {
     return aspect === '16:9' ? { width: 1920, height: 1080 }
@@ -558,6 +564,51 @@
     return lines;
   }
 
+  /* Text fit (owner 2026-12-24): text kam ho ya zyada, Urdu ho ya
+     English, box se bahir na nikle aur kata bhi na ho. Font khud
+     chhota hota hai jab tak tamam lines box ke andar na aa jayen.
+     Nastaliq ki asal oonchai font size se dugni se zyada hai
+     (naap: 54px par oopar 125px, neeche 23px), is liye Urdu ke
+     liye oopar/neeche ki jagah aur line-height alag rakhi hai. */
+  function textUrdu(text) { return isUrdu() || hasArabic(text); }
+  function fontFor(text, weight, size) {
+    return weight + ' ' + size + 'px ' +
+      (textUrdu(text) ? URDU_FONT : 'system-ui, sans-serif');
+  }
+  function fitLines(ctx, text, maxW, maxH, baseSize, weight, minSize) {
+    var ur = textUrdu(text);
+    var min = minSize || 20;
+    var fit = null;
+    for (var size = baseSize; size >= min; size -= 2) {
+      ctx.font = fontFor(text, weight, size);
+      var lines = wrapText(ctx, text, Math.max(40, maxW));
+      var lh = Math.round(size * (ur ? 2.0 : 1.24));
+      var asc = size * (ur ? 2.05 : 0.82);
+      var desc = size * (ur ? 0.52 : 0.28);
+      var height = asc + desc + Math.max(0, lines.length - 1) * lh;
+      fit = { size: size, lines: lines, lh: lh, asc: asc, desc: desc,
+              height: height, urdu: ur, weight: weight };
+      if (height <= maxH) break;
+    }
+    ctx.font = fontFor(text, weight, fit.size);
+    return fit;
+  }
+  // Lines ko cy (darmiyan) par rakho; textAlign pehle se set ho.
+  function drawFit(ctx, fit, x, cy) {
+    var first = cy - fit.height / 2 + fit.asc;
+    fit.lines.forEach(function (line, i) {
+      ctx.fillText(line, x, first + i * fit.lh);
+    });
+    return cy + fit.height / 2;
+  }
+  // Lines ko top se shuru karo, neeche ka kinara wapas do.
+  function drawFitTop(ctx, fit, x, top) {
+    fit.lines.forEach(function (line, i) {
+      ctx.fillText(line, x, top + fit.asc + i * fit.lh);
+    });
+    return top + fit.height;
+  }
+
   function roundRect(ctx, x, y, w, h, r) {
     ctx.beginPath();
     ctx.moveTo(x + r, y);
@@ -837,19 +888,34 @@
   function drawTopBar(ctx, tpl, state) {
     var y = isWide() ? 64 : 96;
     ctx.fillStyle = tpl.muted;
-    ctx.font = fontStr(600, isWide() ? 30 : 34);
     ctx.textBaseline = 'alphabetic';
+    // Logo pill darmiyan mein hai; topic/count us ke neeche na jayen,
+    // font khud chhota ho jaye (screenshot: Class 9 Chemistry logo
+    // ke neeche chala gaya tha).
+    var sideMax = isWide() ? 620 : 250;
+    function fitSide(text, weight) {
+      var size = isWide() ? 30 : 34;
+      ctx.font = fontStr(weight, size);
+      while (size > 19 && ctx.measureText(text).width > sideMax) {
+        size -= 2; ctx.font = fontStr(weight, size);
+      }
+      var shown = text;
+      while (shown.length > 4 && ctx.measureText(shown).width > sideMax) {
+        shown = shown.slice(0, -1);
+      }
+      return shown;
+    }
     ctx.save();
     if (isUrdu()) {
       ctx.direction = 'rtl'; ctx.textAlign = 'right';
-      ctx.fillText(state.topic || channelName(), W - 64, y);
+      ctx.fillText(fitSide(state.topic || channelName(), 600), W - 64, y);
       ctx.textAlign = 'left'; ctx.direction = 'rtl';
-      ctx.fillText('\u0633\u0648\u0627\u0644 ' + (state.index + 1) + ' / ' + state.total, 64, y);
+      ctx.fillText(fitSide('\u0633\u0648\u0627\u0644 ' + (state.index + 1) + ' / ' + state.total, 600), 64, y);
     } else {
       ctx.textAlign = 'left';
-      ctx.fillText(state.topic || 'One Studio', 64, y);
+      ctx.fillText(fitSide(state.topic || 'Exam Quiz', 600), 64, y);
       ctx.textAlign = 'right';
-      ctx.fillText('Question ' + (state.index + 1) + ' of ' + state.total, W - 64, y);
+      ctx.fillText(fitSide('Question ' + (state.index + 1) + ' of ' + state.total, 600), W - 64, y);
     }
     ctx.restore();
   }
@@ -871,34 +937,36 @@
   function drawQuestion(ctx, tpl, state) {
     var q = state.question;
     var cardX = 56, cardW = W - 112;
-    var wide = isWide(), LH = wide ? 60 : 78;
-    ctx.font = fontStr(700, wide ? 48 : 62);
-    var qLines = wrapText(ctx, q.question, cardW - 96);
+    var wide = isWide();
+    var style = tpl.qStyle || 'bar';
+    // Pill/ribbon/diamond ke kinare tang hain, text wahan se door rakho.
+    var textW = cardW - ((style === 'pill' || style === 'ribbon' || style === 'diamond') ? 210 : 96);
+    var fit = fitLines(ctx, q.question, textW, wide ? 250 : 460,
+      wide ? 48 : 62, 700, 26);
+    var pad = wide ? 26 : 34;
     var cardY = wide ? 120 : 190;
-    var cardH = (wide ? 84 : 120) + qLines.length * LH;
+    var cardH = fit.height + pad * 2;
+    var cy = cardY + cardH / 2;
     ctx.direction = isRtl() ? 'rtl' : 'ltr';
     ctx.textAlign = isRtl() ? 'right' : 'left';
     ctx.textBaseline = 'alphabetic';
-    switch (tpl.qStyle || 'bar') {
+    var textX = isRtl() ? cardX + cardW - 48 : cardX + 48;
+    switch (style) {
       case 'pill':
         ctx.fillStyle = tpl.card;
-        roundRect(ctx, cardX, cardY, cardW, cardH, cardH / 2);
+        roundRect(ctx, cardX, cardY, cardW, cardH, Math.min(cardH / 2, 90));
         ctx.fill();
         ctx.fillStyle = tpl.ink;
         ctx.textAlign = 'center';
-        qLines.forEach(function (line, i) {
-          ctx.fillText(line, W / 2, cardY + (wide ? 68 : 100) + i * LH);
-        });
+        drawFit(ctx, fit, W / 2, cy);
         ctx.textAlign = isRtl() ? 'right' : 'left';
         return cardY + cardH;
       case 'bubble':
         ctx.fillStyle = '#ffffff';
-        speechBubble(ctx, cardX, cardY, cardW, cardH, 36, cardX + 180);
+        speechBubble(ctx, cardX, cardY, cardW, cardH, 36, isRtl() ? cardX + cardW - 180 : cardX + 180);
         ctx.fill();
         ctx.fillStyle = tpl.ink;
-        qLines.forEach(function (line, i) {
-          ctx.fillText(line, isRtl() ? cardX + cardW - 48 : cardX + 48, cardY + (wide ? 68 : 100) + i * LH);
-        });
+        drawFit(ctx, fit, textX, cy);
         return cardY + cardH + 34;
       case 'card':
         ctx.fillStyle = tpl.card;
@@ -913,9 +981,7 @@
         ctx.fillStyle = tpl.accent;
         ctx.fillRect(cardX + 4, cardY + 4, cardW - 8, 14);
         ctx.fillStyle = tpl.ink;
-        qLines.forEach(function (line, i) {
-          ctx.fillText(line, isRtl() ? cardX + cardW - 48 : cardX + 48, cardY + (wide ? 78 : 114) + i * LH);
-        });
+        drawFit(ctx, fit, textX, cy + 7);
         return cardY + cardH + 14;
       case 'ribbon': {
         var darkerCard = darker(tpl.card, 0.7);
@@ -939,9 +1005,7 @@
         ctx.fill();
         ctx.fillStyle = tpl.ink;
         ctx.textAlign = 'center';
-        qLines.forEach(function (line, i) {
-          ctx.fillText(line, W / 2, cardY + (wide ? 68 : 100) + i * LH);
-        });
+        drawFit(ctx, fit, W / 2, cy);
         ctx.textAlign = isRtl() ? 'right' : 'left';
         return cardY + cardH;
       }
@@ -954,20 +1018,15 @@
         ctx.stroke();
         ctx.fillStyle = tpl.ink;
         ctx.textAlign = 'center';
-        qLines.forEach(function (line, i) {
-          ctx.fillText(line, W / 2, cardY + (wide ? 68 : 100) + i * LH);
-        });
+        drawFit(ctx, fit, W / 2, cy);
         ctx.textAlign = isRtl() ? 'right' : 'left';
         return cardY + cardH;
       case 'plain': {
         ctx.fillStyle = tpl.ink;
-        qLines.forEach(function (line, i) {
-          ctx.fillText(line, isRtl() ? cardX + cardW - 48 : cardX + 48, cardY + 60 + i * LH);
-        });
-        var plainH = 60 + qLines.length * LH;
+        var plainBottom = drawFitTop(ctx, fit, textX, cardY + 10);
         ctx.fillStyle = tpl.accent;
-        ctx.fillRect(cardX + 48, cardY + plainH + 10, 200, 8);
-        return cardY + plainH + 30;
+        ctx.fillRect(cardX + 48, plainBottom + 14, 200, 8);
+        return plainBottom + 34;
       }
       case 'frame':
         ctx.strokeStyle = '#ffffff';
@@ -975,11 +1034,9 @@
         roundRect(ctx, cardX, cardY, cardW, cardH, 28);
         ctx.stroke();
         ctx.fillStyle = tpl.ink;
-        qLines.forEach(function (line, i) {
-          ctx.fillText(line, isRtl() ? cardX + cardW - 48 : cardX + 48, cardY + (wide ? 68 : 100) + i * LH);
-        });
+        drawFit(ctx, fit, textX, cy);
         return cardY + cardH;
-      default: // bar — the v1 question card, unchanged
+      default: // bar
         ctx.fillStyle = tpl.card;
         ctx.shadowColor = 'rgba(24,36,82,0.18)';
         ctx.shadowBlur = 30;
@@ -990,9 +1047,7 @@
         ctx.shadowBlur = 0;
         ctx.shadowOffsetY = 0;
         ctx.fillStyle = tpl.ink;
-        qLines.forEach(function (line, i) {
-          ctx.fillText(line, isRtl() ? cardX + cardW - 48 : cardX + 48, cardY + (wide ? 68 : 100) + i * LH);
-        });
+        drawFit(ctx, fit, textX, cy);
         return cardY + cardH;
     }
   }
@@ -1000,7 +1055,7 @@
   // Option rectangles for the template's layout. TILE and CIRCLE
   // need a 2x2 grid to read, so they force grid whatever the layout
   // says (the app's looks do the same).
-  function optionRects(tpl, qBottom) {
+  function optionRects(tpl, qBottom, state) {
     var cardX = 56, cardW = W - 112;
     var layout = tpl.layout || 'stack';
     if (tpl.optStyle === 'tile' || tpl.optStyle === 'circle') layout = 'grid';
@@ -1025,6 +1080,18 @@
       var sh = isWide() ? (tpl.optStyle === 'chip' ? 76 : 94)
                         : (tpl.optStyle === 'chip' ? 110 : 148);
       var sg = isWide() ? 14 : (tpl.optStyle === 'chip' ? 20 : 28);
+      // Lambay options hon to box ooncha ho jaye taake font parhne
+      // ke qabil rahe (frame ke andar rehte hue).
+      if (state && state.question && !isWide()) {
+        var probe = document.createElement('canvas').getContext('2d');
+        var need = sh;
+        (state.question.options || []).forEach(function (opt) {
+          var f = fitLines(probe, opt, cardW - 220, 320, 54, 600, 20);
+          need = Math.max(need, f.height + 28);
+        });
+        var avail = (H - 300 - qBottom - topGap - 3 * sg) / 4;
+        sh = Math.max(sh, Math.min(need, Math.max(sh, avail)));
+      }
       for (i = 0; i < 4; i++) {
         rects.push({ x: cardX, y: qBottom + topGap + i * (sh + sg), w: cardW, h: sh });
       }
@@ -1034,7 +1101,7 @@
 
   function drawOptions(ctx, tpl, state, qBottom) {
     var q = state.question;
-    var rects = optionRects(tpl, qBottom);
+    var rects = optionRects(tpl, qBottom, state);
     var layout = tpl.layout || 'stack';
     if (tpl.optStyle === 'tile' || tpl.optStyle === 'circle') layout = 'grid';
     q.options.forEach(function (opt, i) {
@@ -1073,12 +1140,11 @@
     ctx.fillText(letterFor(i), isRtl() ? r.x + r.w - 62 : r.x + r.w / 2, r.y + 64);
     ctx.textBaseline = 'alphabetic';
     ctx.fillStyle = textColor;
-    ctx.font = fontStr(600, 44);
-    var oLines = wrapText(ctx, opt, r.w - 32);
-    var startY = r.y + 150;
-    oLines.slice(0, 5).forEach(function (line, li) {
-      ctx.fillText(line, r.x + r.w / 2, startY + li * 54);
-    });
+    ctx.textAlign = 'center';
+    if (textUrdu(opt)) ctx.direction = 'rtl';
+    var rowFit = fitLines(ctx, opt, r.w - 36, r.h - 140, 44, 600, 20);
+    drawFit(ctx, rowFit, r.x + r.w / 2, r.y + 118 + (r.h - 118) / 2);
+    ctx.direction = 'ltr';
   }
 
   function drawOption(ctx, tpl, state, opt, i, r) {
@@ -1105,16 +1171,14 @@
       ctx.globalAlpha = 1;
       ctx.fillStyle = state.phase === 'answer' && isCorrect ? '#ffffff'
         : (isLightColour(fill) ? '#122a60' : (tpl.accentInk || '#ffffff'));
-      ctx.font = fontStr(800, 72);
+      ctx.font = fontStr(800, Math.min(64, rad * 0.46));
       ctx.textAlign = 'center';
-      ctx.fillText(letterFor(i), isRtl() ? cx + rad * 0.45 : cx, cy - 8);
+      ctx.fillText(letterFor(i), isRtl() ? cx + rad * 0.45 : cx, cy - rad * 0.38);
       ctx.fillStyle = textColor;
-      ctx.font = fontStr(600, 44);
-      var cLines = wrapText(ctx, opt, rad * 1.5);
-      var cStartY = cy + 52;
-      cLines.slice(0, 3).forEach(function (line, li) {
-        ctx.fillText(line, cx, cStartY + li * 52);
-      });
+      if (textUrdu(opt)) ctx.direction = 'rtl';
+      var cFit = fitLines(ctx, opt, rad * 1.42, rad * 1.02, 44, 600, 18);
+      drawFit(ctx, cFit, cx, cy + rad * 0.34);
+      ctx.direction = 'ltr';
       ctx.textAlign = 'left';
       return;
     }
@@ -1139,12 +1203,11 @@
       ctx.fillText(letterFor(i), isRtl() ? r.x + r.w - 76 : r.x + r.w / 2, r.y + 78);
       ctx.textBaseline = 'alphabetic';
       ctx.fillStyle = textColor;
-      ctx.font = fontStr(600, 52);
-      var tLines = wrapText(ctx, opt, r.w - 48);
-      var tStartY = r.y + 168;
-      tLines.slice(0, 3).forEach(function (line, li) {
-        ctx.fillText(line, r.x + r.w / 2, tStartY + li * 62);
-      });
+      ctx.textAlign = 'center';
+      if (textUrdu(opt)) ctx.direction = 'rtl';
+      var tFit = fitLines(ctx, opt, r.w - 48, r.h - 150, 52, 600, 20);
+      drawFit(ctx, tFit, r.x + r.w / 2, r.y + 132 + (r.h - 132) / 2);
+      ctx.direction = 'ltr';
       ctx.textAlign = 'left';
       return;
     }
@@ -1189,16 +1252,12 @@
     ctx.fillText(letterFor(i), badgeX, r.y + r.h / 2 + 2);
     ctx.textBaseline = 'alphabetic';
     ctx.fillStyle = textColor;
-    ctx.font = fontStr(600, isWide() ? 44 : 54);
     ctx.direction = isRtl() ? 'rtl' : 'ltr';
     ctx.textAlign = isRtl() ? 'right' : 'left';
     var textX = isRtl() ? r.x + r.w - 150 : r.x + 150;
-    var oLines = wrapText(ctx, opt, r.w - 220);
-    var oLH = isWide() ? 52 : 64;
-    var startY = r.y + r.h / 2 - ((oLines.length - 1) * oLH / 2) + (isWide() ? 15 : 18);
-    oLines.forEach(function (line, li) {
-      ctx.fillText(line, textX, startY + li * oLH);
-    });
+    var oFit = fitLines(ctx, opt, r.w - 220, r.h - 22,
+      isWide() ? 44 : 54, 600, 20);
+    drawFit(ctx, oFit, textX, r.y + r.h / 2);
     ctx.direction = 'ltr';
   }
 
@@ -1254,11 +1313,9 @@
   }
 
   function drawFooter(ctx, tpl, state) {
-    if (isWide()) return; // 16:9: keep the frame for question+options+timer
-    ctx.fillStyle = tpl.muted;
-    ctx.font = fontStr(500, 28);
-    ctx.textAlign = 'center';
-    ctx.fillText(isUrdu() ? channelName() : 'One Studio Web \u00b7 free, in your browser', W / 2, H - 64);
+    // Owner 2026-12-24: neeche wala "One Studio Web" text tamam
+    // templates/video se remove hai — footer ab kuch nahi likhta.
+    return;
   }
 
   function displayQuestion(q) {
@@ -1396,10 +1453,9 @@
     ctx.fillStyle = '#22c55e';
     roundRect(ctx, isUrdu() ? W - 90 - (W - 180) * prog : 90, progY, (W - 180) * prog, 14, 7); ctx.fill();
     // Glass question card.
-    ctx.font = fontStr(700, wide ? 48 : 56);
-    var qLH = wide ? 62 : 72;
-    var qLines = wrapText(ctx, q.question, W - 220);
-    var cardY = wide ? 212 : 272, cardH = (wide ? 48 : 64) + qLines.length * qLH;
+    var qFit = fitLines(ctx, q.question, W - 220, wide ? 220 : 400,
+      wide ? 48 : 56, 700, 26);
+    var cardY = wide ? 212 : 272, cardH = qFit.height + (wide ? 44 : 60);
     ctx.save();
     ctx.shadowColor = 'rgba(0,0,0,0.45)'; ctx.shadowBlur = 28; ctx.shadowOffsetY = 10;
     var cg = ctx.createLinearGradient(0, cardY, 0, cardY + cardH);
@@ -1409,8 +1465,9 @@
     ctx.strokeStyle = 'rgba(147,197,253,0.6)'; ctx.lineWidth = 3;
     roundRect(ctx, 64, cardY, W - 128, cardH, 32); ctx.stroke();
     ctx.fillStyle = '#ffffff'; ctx.textBaseline = 'alphabetic';
-    if (isUrdu()) ctx.direction = 'rtl';
-    qLines.forEach(function (line, i) { ctx.fillText(line, W / 2, cardY + (wide ? 62 : 78) + i * qLH); });
+    ctx.textAlign = 'center';
+    if (textUrdu(q.question)) ctx.direction = 'rtl';
+    drawFit(ctx, qFit, W / 2, cardY + cardH / 2);
     ctx.direction = 'ltr';
     // Attractive 2x2 option cards.
     var oy = cardY + cardH + (wide ? 30 : 44), ow = (W - 128 - 32) / 2, oh = wide ? 238 : 330;
@@ -1453,12 +1510,11 @@
       ctx.direction = 'ltr';
       // Option text.
       ctx.fillStyle = isCorrect ? '#ffffff' : (isDim ? '#94a3c4' : '#141c36');
-      ctx.font = fontStr(700, wide ? 40 : 46);
-      var lines = wrapText(ctx, opt, ow - 72).slice(0, wide ? 3 : 4);
-      if (isRtl()) ctx.direction = 'rtl';
-      lines.forEach(function (line, li) {
-        ctx.fillText(line, x + ow / 2, y + (wide ? 140 : 178) + li * (wide ? 50 : 58));
-      });
+      ctx.textAlign = 'center';
+      if (textUrdu(opt)) ctx.direction = 'rtl';
+      var mqFit = fitLines(ctx, opt, ow - 72, oh - (wide ? 128 : 156),
+        wide ? 40 : 46, 700, 20);
+      drawFit(ctx, mqFit, x + ow / 2, y + (wide ? 112 : 140) + (oh - (wide ? 112 : 140)) / 2);
       ctx.direction = 'ltr';
       ctx.textBaseline = 'alphabetic';
       if (isCorrect) {
@@ -1512,17 +1568,14 @@
     var q = state.question;
     drawBackground(ctx, tpl);
     drawLookTop(ctx, tpl, state);
-    ctx.font = fontStr(700, 62);
-    var qLines = wrapText(ctx, q.question, W - 112 - 96);
-    var cardY = 190, cardH = 130 + qLines.length * 78;
+    var qFit = fitLines(ctx, q.question, W - 112 - 96, 460, 62, 700, 26);
+    var cardY = 190, cardH = qFit.height + 68;
     ctx.fillStyle = '#ffffff';
-    speechBubble(ctx, 56, cardY, W - 112, cardH, 36, 236);
+    speechBubble(ctx, 56, cardY, W - 112, cardH, 36, isRtl() ? W - 236 : 236);
     ctx.fill();
     ctx.fillStyle = tpl.ink;
     alignStart(ctx);
-    qLines.forEach(function (line, i) {
-      ctx.fillText(line, isRtl() ? W - 104 : 104, cardY + 100 + i * 78);
-    });
+    drawFit(ctx, qFit, isRtl() ? W - 104 : 104, cardY + cardH / 2);
     var gw = (W - 112 - 28) / 2, gh = 300;
     q.options.forEach(function (opt, i) {
       var x = 56 + (i % 2) * (gw + 28);
@@ -1536,14 +1589,13 @@
       ctx.fill();
       ctx.globalAlpha = 1;
       ctx.fillStyle = '#ffffff';
-      ctx.font = fontStr(800, 72);
+      ctx.font = fontStr(800, 60);
       ctx.textAlign = 'center';
-      ctx.fillText(letterFor(i), isRtl() ? cx + 64 : cx, cy - 8);
-      ctx.font = fontStr(600, 44);
-      var lines = wrapText(ctx, opt, 220);
-      lines.slice(0, 3).forEach(function (line, li) {
-        ctx.fillText(line, cx, cy + 52 + li * 52);
-      });
+      ctx.fillText(letterFor(i), isRtl() ? cx + 64 : cx, cy - 52);
+      if (textUrdu(opt)) ctx.direction = 'rtl';
+      var bFit = fitLines(ctx, opt, 208, 148, 44, 600, 18);
+      drawFit(ctx, bFit, cx, cy + 48);
+      ctx.direction = 'ltr';
       alignStart(ctx);
     });
     drawTimerBar(ctx, tpl, state);
@@ -1582,9 +1634,8 @@
     ctx.fillRect(0, 0, W, H);
     drawPhotoBg(ctx);
     drawLookTop(ctx, tpl, state);
-    ctx.font = fontStr(700, 62);
-    var qLines = wrapText(ctx, q.question, W - 112 - 140);
-    var cardY = 190, cardH = 120 + qLines.length * 78;
+    var qFit = fitLines(ctx, q.question, W - 112 - 210, 460, 62, 700, 26);
+    var cardY = 190, cardH = qFit.height + 64;
     var gold = ctx.createLinearGradient(56, 0, W - 56, 0);
     gold.addColorStop(0, '#FBBF24');
     gold.addColorStop(1, '#F59E0B');
@@ -1593,9 +1644,9 @@
     ctx.fill();
     ctx.fillStyle = '#0B1E3A';
     ctx.textAlign = 'center';
-    qLines.forEach(function (line, i) {
-      ctx.fillText(line, W / 2, cardY + 100 + i * 78);
-    });
+    if (textUrdu(q.question)) ctx.direction = 'rtl';
+    drawFit(ctx, qFit, W / 2, cardY + cardH / 2);
+    ctx.direction = 'ltr';
     alignStart(ctx);
     q.options.forEach(function (opt, i) {
       var y = cardY + cardH + 48 + i * 176;
@@ -1612,12 +1663,9 @@
       ctx.font = fontStr(800, 54);
       ctx.fillText(letterFor(i) + ': ', isRtl() ? W - 130 : 130, y + 96);
       ctx.fillStyle = '#ffffff';
-      ctx.font = fontStr(600, 54);
-      var lines = wrapText(ctx, opt, W - 112 - 260);
-      var startY = y + 74 - ((lines.length - 1) * 32);
-      lines.forEach(function (line, li) {
-        ctx.fillText(line, isRtl() ? W - 250 : 250, startY + li * 64);
-      });
+      alignStart(ctx);
+      var kFit = fitLines(ctx, opt, W - 112 - 300, 126, 54, 600, 20);
+      drawFit(ctx, kFit, isRtl() ? W - 250 : 250, y + 74);
     });
     drawTimerBar(ctx, tpl, state);
     drawAnswerLabel(ctx, tpl, state);
@@ -1634,23 +1682,20 @@
     ctx.fillRect(0, 0, W, H);
     if (!drawPhotoBg(ctx)) halftoneDots(ctx, 'rgba(0,0,0,0.16)', 64, 5);
     drawLookTop(ctx, tpl, state);
-    ctx.font = fontStr(700, 62);
-    var qLines = wrapText(ctx, q.question, W - 112 - 96);
-    var cardY = 190, cardH = 130 + qLines.length * 78;
+    var qFit = fitLines(ctx, q.question, W - 112 - 96, 460, 62, 700, 26);
+    var cardY = 190, cardH = qFit.height + 68;
     ctx.fillStyle = '#000000';
-    speechBubble(ctx, 56 + 14, cardY + 14, W - 112, cardH, 36, 250);
+    speechBubble(ctx, 56 + 14, cardY + 14, W - 112, cardH, 36, isRtl() ? W - 250 : 250);
     ctx.fill();
     ctx.fillStyle = '#ffffff';
-    speechBubble(ctx, 56, cardY, W - 112, cardH, 36, 236);
+    speechBubble(ctx, 56, cardY, W - 112, cardH, 36, isRtl() ? W - 236 : 236);
     ctx.fill();
     ctx.strokeStyle = '#000000';
     ctx.lineWidth = 6;
     ctx.stroke();
     ctx.fillStyle = tpl.ink;
     alignStart(ctx);
-    qLines.forEach(function (line, i) {
-      ctx.fillText(line, isRtl() ? W - 104 : 104, cardY + 100 + i * 78);
-    });
+    drawFit(ctx, qFit, isRtl() ? W - 104 : 104, cardY + cardH / 2);
     var gw = (W - 112 - 28) / 2, gh = 300;
     q.options.forEach(function (opt, i) {
       var x = 56 + (i % 2) * (gw + 28);
@@ -1676,13 +1721,9 @@
       ctx.fillText(letterFor(i), x + gw - 66, y + gh / 2 + 2);
       ctx.textBaseline = 'alphabetic';
       ctx.fillStyle = tpl.ink;
-      ctx.font = fontStr(600, 52);
       alignStart(ctx);
-      var lines = wrapText(ctx, opt, gw - 190);
-      var startY = y + gh / 2 - ((lines.length - 1) * 32);
-      lines.forEach(function (line, li) {
-        ctx.fillText(line, isRtl() ? x + gw - 150 : x + 40, startY + li * 64);
-      });
+      var cFit2 = fitLines(ctx, opt, gw - 190, gh - 28, 52, 600, 20);
+      drawFit(ctx, cFit2, isRtl() ? x + gw - 150 : x + 40, y + gh / 2);
     });
     drawTimerBar(ctx, tpl, state);
     drawAnswerLabel(ctx, tpl, state);
@@ -1699,17 +1740,14 @@
     var q = state.question;
     drawBackground(ctx, tpl);
     drawLookTop(ctx, tpl, state);
-    ctx.font = fontStr(700, 62);
-    var qLines = wrapText(ctx, q.question, W - 112 - 96);
+    var qFit = fitLines(ctx, q.question, W - 112 - 96, 430, 62, 700, 26);
     ctx.fillStyle = tpl.ink;
     alignStart(ctx);
-    var qTop = 230;
-    qLines.forEach(function (line, i) {
-      ctx.fillText(line, isRtl() ? W - 104 : 104, qTop + 60 + i * 78);
-    });
+    var qTop = 220;
+    var qTextBottom = drawFitTop(ctx, qFit, isRtl() ? W - 104 : 104, qTop);
     ctx.fillStyle = tpl.accent;
-    ctx.fillRect(104, qTop + 60 + qLines.length * 78 + 10, 200, 8);
-    var qBottom = qTop + 60 + qLines.length * 78 + 40;
+    ctx.fillRect(104, qTextBottom + 14, 200, 8);
+    var qBottom = qTextBottom + 44;
     var gw = (W - 112 - 28) / 2, gh = 330;
     q.options.forEach(function (opt, i) {
       var x = 56 + (i % 2) * (gw + 28);
@@ -1728,21 +1766,20 @@
         sg.addColorStop(0, SCENES[i][0]);
         sg.addColorStop(1, SCENES[i][1]);
         ctx.fillStyle = sg;
-        ctx.fillRect(x + 4, y + 4, gw - 8, 190);
+        ctx.fillRect(x + 4, y + 4, gw - 8, 128);
         ctx.fillStyle = 'rgba(255,255,255,0.85)';
         ctx.beginPath();
-        ctx.arc(x + gw - 60, y + 56, 30, 0, Math.PI * 2);
+        ctx.arc(x + gw - 60, y + 46, 26, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.fillStyle = state.phase === 'answer' && isCorrect ? '#ffffff' : tpl.ink;
-      ctx.font = fontStr(800, 52);
+      ctx.font = fontStr(800, 46);
       ctx.textAlign = 'center';
-      ctx.fillText(letterFor(i), isRtl() ? x + gw - 62 : x + gw / 2, y + 258);
-      ctx.font = fontStr(600, 50);
-      var lines = wrapText(ctx, opt, gw - 48);
-      lines.slice(0, 2).forEach(function (line, li) {
-        ctx.fillText(line, x + gw / 2, y + 258 + 62 + li * 58);
-      });
+      ctx.fillText(letterFor(i), isRtl() ? x + gw - 56 : x + gw / 2, y + 178);
+      if (textUrdu(opt)) ctx.direction = 'rtl';
+      var pFit = fitLines(ctx, opt, gw - 48, gh - 208, 50, 600, 19);
+      drawFit(ctx, pFit, x + gw / 2, y + 192 + (gh - 192) / 2);
+      ctx.direction = 'ltr';
       alignStart(ctx);
     });
     drawTimerBar(ctx, tpl, state);
@@ -1757,14 +1794,20 @@
     var q = state.question;
     drawBackground(ctx, tpl);
     drawLookTop(ctx, tpl, state);
-    ctx.font = fontStr(700, 60);
-    var cardW = Math.round(W * 0.82);
+    var cardW = Math.round(W * 0.9);
     var cardX = Math.round((W - cardW) / 2);
-    var qLines = wrapText(ctx, q.question, cardW - 96);
-    var qH = 100 + qLines.length * 72;
-    var optH = 148, optGap = 28;
+    var qFit = fitLines(ctx, q.question, cardW - 96, 420, 60, 700, 26);
+    var qH = qFit.height + 56;
+    var optGap = 28;
+    var ow0 = (cardW - 96 - optGap) / 2;
+    var needH = 148;
+    q.options.forEach(function (opt) {
+      var f0 = fitLines(ctx, opt, ow0 - 150, 300, 48, 600, 20);
+      needH = Math.max(needH, Math.min(250, f0.height + 30));
+    });
+    var optH = needH;
     var cardH = 90 + qH + 40 + 2 * optH + optGap + 60;
-    var cardY = 300;
+    var cardY = Math.max(190, Math.min(300, (H - cardH) / 2));
     ctx.fillStyle = '#ffffff';
     ctx.shadowColor = 'rgba(24,36,82,0.18)';
     ctx.shadowBlur = 30;
@@ -1785,9 +1828,8 @@
     }
     ctx.fillStyle = tpl.ink;
     alignStart(ctx);
-    qLines.forEach(function (line, i) {
-      ctx.fillText(line, isUrdu() ? cardX + cardW - 48 : cardX + 48, cardY + 90 + 72 + i * 72);
-    });
+    drawFit(ctx, qFit, isRtl() ? cardX + cardW - 48 : cardX + 48,
+      cardY + 90 + qH / 2);
     var ow = (cardW - 96 - optGap) / 2;
     q.options.forEach(function (opt, i) {
       var x = cardX + 48 + (i % 2) * (ow + optGap);
@@ -1818,13 +1860,9 @@
       ctx.fillText(letterFor(i), isRtl() ? x + ow - 62 : x + 62, y + optH / 2 + 2);
       ctx.textBaseline = 'alphabetic';
       ctx.fillStyle = textColor;
-      ctx.font = fontStr(600, 48);
       alignStart(ctx);
-      var lines = wrapText(ctx, opt, ow - 150);
-      var startY = y + optH / 2 - ((lines.length - 1) * 30);
-      lines.forEach(function (line, li) {
-        ctx.fillText(line, isRtl() ? x + ow - 122 : x + 122, startY + li * 58);
-      });
+      var ceFit = fitLines(ctx, opt, ow - 150, optH - 24, 48, 600, 20);
+      drawFit(ctx, ceFit, isRtl() ? x + ow - 122 : x + 122, y + optH / 2);
     });
     if (tpl.timerExplicit && tpl.timerStyle !== 'bar') drawTimer(ctx, tpl, state);
     drawAnswerLabel(ctx, tpl, state);
@@ -1838,9 +1876,8 @@
     var q = state.question;
     drawBackground(ctx, tpl);
     drawLookTop(ctx, tpl, state);
-    ctx.font = fontStr(700, 62);
-    var qLines = wrapText(ctx, q.question, W - 112 - 96);
-    var cardY = 190, cardH = 120 + qLines.length * 78;
+    var qFit = fitLines(ctx, q.question, W - 112 - 96, 380, 62, 700, 26);
+    var cardY = 190, cardH = qFit.height + 64;
     ctx.fillStyle = tpl.card;
     ctx.shadowColor = 'rgba(24,36,82,0.18)';
     ctx.shadowBlur = 30;
@@ -1852,15 +1889,15 @@
     ctx.shadowOffsetY = 0;
     ctx.fillStyle = tpl.ink;
     alignStart(ctx);
-    qLines.forEach(function (line, i) {
-      ctx.fillText(line, isRtl() ? W - 104 : 104, cardY + 100 + i * 78);
-    });
-    // Big ring in the middle.
-    var cx = W / 2, cy = cardY + cardH + 260;
+    drawFit(ctx, qFit, isRtl() ? W - 104 : 104, cardY + cardH / 2);
+    // Big ring in the middle (sawal lamba ho to ring chhota/neeche
+    // jagah ke hisab se, options frame se bahir nahi jate).
+    var ringR = Math.max(130, Math.min(210, (H - 240 - (cardY + cardH) - 2 * 220 - 28 - 90) / 2));
+    var cx = W / 2, cy = cardY + cardH + 40 + ringR;
     ctx.strokeStyle = tpl.optionBorder && tpl.optionBorder !== 'transparent' ? tpl.optionBorder : '#c9d1e2';
     ctx.lineWidth = 18;
     ctx.beginPath();
-    ctx.arc(cx, cy, 210, 0, Math.PI * 2);
+    ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
     ctx.stroke();
     var frac = state.phase === 'countdown'
       ? state.countdownLeft / Math.max(1, state.countdownTotal)
@@ -1868,10 +1905,10 @@
     ctx.strokeStyle = '#2FBF71';
     ctx.lineWidth = 18;
     ctx.beginPath();
-    ctx.arc(cx, cy, 210, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac);
+    ctx.arc(cx, cy, ringR, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac);
     ctx.stroke();
     ctx.fillStyle = tpl.ink;
-    ctx.font = fontStr(800, 150);
+    ctx.font = fontStr(800, Math.round(ringR * 0.72));
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(state.phase === 'countdown'
@@ -1880,7 +1917,7 @@
     ctx.textBaseline = 'alphabetic';
     // Options 2x2 below the ring.
     var gw = (W - 112 - 28) / 2, gh = 220;
-    var oy = cy + 260;
+    var oy = cy + ringR + 50;
     q.options.forEach(function (opt, i) {
       var x = 56 + (i % 2) * (gw + 28);
       var y = oy + Math.floor(i / 2) * (gh + 28);
@@ -1910,13 +1947,9 @@
       ctx.fillText(letterFor(i), isRtl() ? x + gw - 74 : x + 74, y + gh / 2 + 2);
       ctx.textBaseline = 'alphabetic';
       ctx.fillStyle = textColor;
-      ctx.font = fontStr(600, 52);
       alignStart(ctx);
-      var lines = wrapText(ctx, opt, gw - 200);
-      var startY = y + gh / 2 - ((lines.length - 1) * 30);
-      lines.forEach(function (line, li) {
-        ctx.fillText(line, isRtl() ? x + gw - 150 : x + 150, startY + li * 58);
-      });
+      var rFit = fitLines(ctx, opt, gw - 200, gh - 24, 52, 600, 20);
+      drawFit(ctx, rFit, isRtl() ? x + gw - 150 : x + 150, y + gh / 2);
     });
     drawAnswerLabel(ctx, tpl, state);
     drawFooter(ctx, tpl, state);
@@ -1950,7 +1983,7 @@
     var pillY = (150 - pillH) / 2;
     var title = (state.title || state.topic || 'Top 100 MCQs').trim() || 'Top 100 MCQs';
     ctx.font = fontStr(700, 46);
-    var titleMax = pillX - 64 - 24;
+    var titleMax = Math.min(pillX - 64 - 24, 320);
     var shown = title;
     if (ctx.measureText(shown).width > titleMax) {
       while (shown.length > 1 && ctx.measureText(shown + '…').width > titleMax) {
@@ -1982,9 +2015,8 @@
     roundRect(ctx, 64, 178, (W - 128) * frac, 12, 6);
     ctx.fill();
     // Question card: white, gold left stripe.
-    ctx.font = fontStr(700, 62);
-    var qLines = wrapText(ctx, q.question, W - 112 - 96 - 24);
-    var cardY = 220, cardH = 120 + qLines.length * 78;
+    var qFit = fitLines(ctx, q.question, W - 112 - 96 - 24, 430, 62, 700, 26);
+    var cardY = 220, cardH = qFit.height + 64;
     ctx.fillStyle = tpl.card;
     ctx.shadowColor = 'rgba(0,0,0,0.30)';
     ctx.shadowBlur = 30;
@@ -1997,9 +2029,8 @@
     ctx.fillStyle = tpl.accent;
     ctx.fillRect(56, cardY + 24, 12, cardH - 48);
     ctx.fillStyle = tpl.ink;
-    qLines.forEach(function (line, i) {
-      ctx.fillText(line, isRtl() ? W - 104 : 104, cardY + 100 + i * 78);
-    });
+    alignStart(ctx);
+    drawFit(ctx, qFit, isRtl() ? W - 104 : 104, cardY + cardH / 2);
     var qBottom = cardY + cardH;
     drawOptions(ctx, tpl, state, qBottom);
     drawTimer(ctx, tpl, state);
@@ -3264,19 +3295,16 @@
       // Question screen: big white question, centred, with a soft
       // shadow for depth over the glow + a gold rule under the block.
       ctx.fillStyle = FIN.white;
-      ctx.font = fontStr(700, isWide() ? 62 : 76);
       ctx.textAlign = 'center';
-      if (isUrdu()) ctx.direction = 'rtl';
-      var qLines = wrapText(ctx, item.question, W - 200);
-      var lineH = isWide() ? 84 : 100;
-      var blockH = qLines.length * lineH;
+      if (textUrdu(item.question)) ctx.direction = 'rtl';
+      var finFit = fitLines(ctx, item.question, W - 200, isWide() ? 420 : 900,
+        isWide() ? 62 : 76, 700, 28);
+      var blockH = finFit.height;
       var startY = H / 2 - blockH / 2 + 40;
       ctx.shadowColor = 'rgba(0,0,0,0.35)';
       ctx.shadowBlur = 14;
       ctx.shadowOffsetY = 4;
-      qLines.forEach(function (line, i) {
-        ctx.fillText(line, W / 2, startY + i * lineH);
-      });
+      drawFitTop(ctx, finFit, W / 2, startY);
       ctx.shadowColor = 'transparent';
       ctx.shadowBlur = 0;
       ctx.shadowOffsetY = 0;
@@ -3318,13 +3346,11 @@
       ctx.shadowBlur = 0;
       ctx.shadowOffsetY = 0;
       ctx.fillStyle = FIN.white;
-      ctx.font = fontStr(600, isWide() ? 44 : 54);
-      if (isUrdu()) ctx.direction = 'rtl';
-      var rLines = wrapText(ctx, item.reason, W - 200).slice(0, isWide() ? 2 : 4);
-      var rStartY = cardY + cardH + (isWide() ? 56 : 70);
-      rLines.forEach(function (line, i) {
-        ctx.fillText(line, W / 2, rStartY + i * (isWide() ? 56 : 68));
-      });
+      ctx.textAlign = 'center';
+      if (textUrdu(item.reason)) ctx.direction = 'rtl';
+      var rFit2 = fitLines(ctx, item.reason, W - 200,
+        Math.max(90, H - 300 - (cardY + cardH)), isWide() ? 44 : 54, 600, 22);
+      drawFitTop(ctx, rFit2, W / 2, cardY + cardH + (isWide() ? 36 : 48));
       ctx.direction = 'ltr';
     }
 
