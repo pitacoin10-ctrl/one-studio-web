@@ -2,6 +2,17 @@
    2026-12-24): navy/gold Money Quiz studio, sidebar on desktop,
    5-item bottom nav + More sheet on mobile, content scrolls inside
    the shell so header/nav never move. */
+/* Urdu Nastaleeq (owner 2026-12-24): font repo se hi load hota hai,
+   phone ke aam Naskh font par nahi girta. Weight 400-900 declare hai
+   taake bold (700/800) par bhi yehi Nastaleeq face mile, fallback
+   Naskh na aye. */
+@font-face{
+  font-family:'PDMS Jauhar';
+  src:url('../fonts/PDMS-Jauhar-Regular.ttf') format('truetype');
+  font-weight:400 900;
+  font-style:normal;
+  font-display:block;
+}
 :root{
   --navy:#0a1c38; --navy2:#10294f; --navy3:#173763;
   --gold:#f5b301; --gold2:#ffcf3f; --gold-soft:#fff3d1;
@@ -515,6 +526,7 @@ input[type=file]{width:100%;border:1.5px dashed var(--line);border-radius:11px;p
 .qrow .opts-2x2{display:grid;grid-template-columns:1fr 1fr;gap:6px 12px}
 .qrow .opt{border-radius:9px;padding:5px 8px;background:#f4f7fc}
 .qrow .opt.correct{background:#e2f5e6;color:#146c2e;font-weight:700}
+[dir="rtl"],[lang="ur"]{font-family:'PDMS Jauhar','Noto Nastaliq Urdu','Noto Naskh Arabic',serif}
 .qrow .body[dir="rtl"] .q{font-size:17px;line-height:2}
 .qrow .body[dir="rtl"] .meta{direction:ltr}
 @media (min-width:900px){.subject-sheet{left:50%;right:auto;transform:translateX(-50%);width:640px}}

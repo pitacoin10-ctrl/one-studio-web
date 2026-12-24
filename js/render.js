@@ -37,7 +37,32 @@
   var CUR = { lang: 'en', channelName: '', tagline: '', photoImg: null,
               optionStyle: '', timerStyle: '', rtl: false };
   var URDU_LETTERS = ['\u0627\u0644\u0641', '\u0628', '\u062c', '\u062f']; // الف ب ج د
-  var URDU_FONT = "'Noto Nastaliq Urdu', 'Noto Naskh Arabic', serif";
+  // Nastaleeq lazmi (owner 2026-12-24): 'PDMS Jauhar' repo ke fonts/
+  // se @font-face (css/style.css) load hota hai. Sirf naam likhne se
+  // phone par font maujood na ho to browser aam Naskh par gir jata
+  // tha — screenshot mein yehi hua. Naskh sirf aakhri fallback hai.
+  var URDU_FONT = "'PDMS Jauhar', 'Noto Nastaliq Urdu', 'Noto Naskh Arabic', serif";
+  var urduFontPromise = null;
+  function ensureUrduFont() {
+    if (urduFontPromise) return urduFontPromise;
+    if (!document.fonts || !document.fonts.load) {
+      urduFontPromise = Promise.resolve(false);
+      return urduFontPromise;
+    }
+    var sample = '\u0627\u0631\u062f\u0648 \u0633\u0648\u0627\u0644';
+    var loads = [400, 700, 800].map(function (w) {
+      return document.fonts.load(w + ' 54px "PDMS Jauhar"', sample)
+        .catch(function () { return []; });
+    });
+    var timeout = new Promise(function (done) {
+      setTimeout(function () { done(false); }, 4000);
+    });
+    urduFontPromise = Promise.race([
+      Promise.all(loads).then(function () { return true; }),
+      timeout
+    ]).catch(function () { return false; });
+    return urduFontPromise;
+  }
   function isUrdu() { return CUR.lang === 'ur'; }
   // Option badge/text side: Urdu (Arabic-script) sawal ya options
   // hon to A/B/C/D badge hamesha RIGHT side par, chahe video
@@ -582,9 +607,12 @@
     for (var size = baseSize; size >= min; size -= 2) {
       ctx.font = fontFor(text, weight, size);
       var lines = wrapText(ctx, text, Math.max(40, maxW));
-      var lh = Math.round(size * (ur ? 2.0 : 1.24));
-      var asc = size * (ur ? 2.05 : 0.82);
-      var desc = size * (ur ? 0.52 : 0.28);
+      // PDMS Jauhar naap (54px par asc 56, desc 12): Noto Nastaliq
+      // se bohat kam oonchai, is liye purani 2.05 wali jagah se text
+      // ghair-zaroori chhota ho jata tha. Margin ke sath ye naap hai.
+      var lh = Math.round(size * (ur ? 1.7 : 1.24));
+      var asc = size * (ur ? 1.3 : 0.82);
+      var desc = size * (ur ? 0.42 : 0.28);
       var height = asc + desc + Math.max(0, lines.length - 1) * lh;
       fit = { size: size, lines: lines, lh: lh, asc: asc, desc: desc,
               height: height, urdu: ur, weight: weight };
@@ -2736,7 +2764,7 @@
       slices.push([e.answer.start, nextStart]);
     });
     if (built.outro) slices.push([built.outro.start, built.totalSecs]);
-    return ensurePhotoBg(opts).then(function () {
+    return Promise.all([ensurePhotoBg(opts), ensureUrduFont()]).then(function () {
       setCur(opts);
       return encodeOffline(opts, {
         width: dims.width, height: dims.height, slices: slices,
@@ -2781,7 +2809,7 @@
     opts = opts || {};
     validateQuestions(opts.questions);
     setDims(opts); setCur(opts);
-    return ensurePhotoBg(opts).then(function () {
+    return Promise.all([ensurePhotoBg(opts), ensureUrduFont()]).then(function () {
       setCur(opts);
       return renderVideoOffline(opts);
     }).then(function (result) {
@@ -3535,7 +3563,7 @@
       slices.push([e.answer.start, next]);
     });
     if (built.outro) slices.push([built.outro.start, built.totalSecs]);
-    return ensurePhotoBg(opts).then(function () {
+    return Promise.all([ensurePhotoBg(opts), ensureUrduFont()]).then(function () {
       setCur(opts);
       return encodeOffline(opts, {
         width: dims.width, height: dims.height, slices: slices,
@@ -3559,7 +3587,7 @@
   function renderFinanceVideo(opts) {
     opts = opts || {};
     setDims(opts); setCur(opts);
-    return ensurePhotoBg(opts).then(function () {
+    return Promise.all([ensurePhotoBg(opts), ensureUrduFont()]).then(function () {
       setCur(opts);
       return renderFinanceVideoOffline(opts);
     }).then(function (result) {
@@ -3905,6 +3933,9 @@
     if (opts.photoBg && !opts._photoImg) {
       ensurePhotoBg(opts).then(function (img) { if (img) draw(); });
     }
+    // Nastaleeq load hote hi preview dobara bane, taake pehla
+    // aam-font wala frame na reh jaye (owner 2026-12-24).
+    ensureUrduFont().then(function () { draw(); });
     return canvas;
   }
 
