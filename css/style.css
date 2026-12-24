@@ -161,8 +161,14 @@ select:focus,input:focus,textarea:focus{outline:none;border-color:var(--gold);bo
 .topic-chip.active{background:var(--navy2);border-color:var(--navy2);color:#fff}
 .topic-chip.active .n{background:var(--gold);color:#4a3200}
 .select-tools{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin:12px 0}
-.selection-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:var(--navy2);color:#fff;
-  border-radius:14px;padding:12px 14px;margin-bottom:12px;position:sticky;bottom:calc(92px + env(safe-area-inset-bottom));z-index:5;box-shadow:var(--shadow)}
+/* selection pop — compact ek line (owner 2026-12-24: "jga boht ly rha h"):
+   count + Use + Export ek hi chhoti patti mein, pehle do lines/~124px tha. */
+.selection-bar{display:flex;gap:6px;align-items:center;flex-wrap:nowrap;background:var(--navy2);color:#fff;
+  width:fit-content;max-width:100%;border-radius:12px;padding:6px 8px;margin:0 auto 10px;
+  position:sticky;bottom:12px;z-index:5;box-shadow:0 8px 24px rgba(10,28,56,.28)}
+.selection-bar b{flex:1 1 auto;min-width:0;font-size:13px;line-height:1.2;padding-left:4px}
+.selection-bar .btn{flex:0 0 auto;min-height:34px;padding:5px 11px;font-size:12.5px;border-radius:9px;white-space:nowrap}
+@media (max-width:860px){.selection-bar{bottom:calc(78px + env(safe-area-inset-bottom));max-width:calc(100vw - 28px)}}
 .topic-section{margin-bottom:18px}
 .topic-section:last-child{margin-bottom:0}
 .topic-head{display:flex;align-items:center;gap:8px;background:linear-gradient(90deg,var(--navy2),var(--navy3));

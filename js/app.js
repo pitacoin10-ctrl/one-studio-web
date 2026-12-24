@@ -1552,9 +1552,9 @@
     if ($('selectedCount')) $('selectedCount').textContent = selected + ' selected';
     if ($('bankSelectionBar')) $('bankSelectionBar').hidden = selected === 0;
     if ($('selectionBarText')) {
+      /* compact pop: "6 selected · 2 req" (Gemini requests) */
       $('selectionBarText').textContent = selected + ' selected · ' +
-        voiceRequestsFor(selected) + ' Gemini request' +
-        (voiceRequestsFor(selected) === 1 ? '' : 's');
+        voiceRequestsFor(selected) + ' req';
     }
   }
   function quickSelectBank(n) {
