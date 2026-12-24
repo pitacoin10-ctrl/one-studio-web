@@ -50,6 +50,24 @@
   // hua, is liye pakka maujood gemini-2.5-flash istemal hota hai.
   var CHECK_MODEL = 'gemini-2.5-flash';
   var lastBatchReport = null;
+  // Bani hui awaz is session mein yaad rehti hai (text + voice +
+  // model ke hisaab se). Video dobara banani pare (masalan pehli
+  // dafa kuch batches fail ho gayin) to jo clips ban chuke hain woh
+  // dobara Gemini se nahi bante — quota zaya nahi hota, sirf
+  // khamosh reh gaye hisse bante hain.
+  var voiceClipCache = {};
+  // Awaz ki requests hamesha ek ke baad ek (queue) — aik sath zyada
+  // requests bhejne se load/rate par reject hota hai (owner ki
+  // tashkhees 2026-12-24: khamoshi load par request reject honay se
+  // aayi thi).
+  var voiceQueue = Promise.resolve();
+  function sleepMs(ms) {
+    return new Promise(function (resolve) { setTimeout(resolve, ms); });
+  }
+  function voiceCacheKey(text, opts) {
+    opts = opts || {};
+    return [batchModel(), opts.voice || getVoice(), text].join('|');
+  }
 
   // Owner order 2026-12-24: English ahista, jaisay Urdu bolta hai,
   // taake Pakistan ke students samajh saken. Urdu script wali awaz
@@ -360,6 +378,17 @@
     if (!err) return false;
     if (err.status === 429 || err.upstreamStatus === 429) return true;
     return /quota|rate.?limit|resource.?exhausted|too many requests/i
+      .test(String(err.message || ''));
+  }
+  // Load/rate reject: 429, 503, ya "overloaded / try again" wala
+  // jawab. Aisi ghalti par foran dobara nahi — thoda ruk kar,
+  // chhoti batch se koshish hoti hai.
+  function isLoadError(err) {
+    if (!err) return false;
+    if (isQuotaError(err)) return true;
+    var status = err.upstreamStatus || err.status || 0;
+    if (status === 503 || status === 502) return true;
+    return /overload|try again|temporarily|unavailable|high demand/i
       .test(String(err.message || ''));
   }
   function isRetryableError(err) {
@@ -785,10 +814,18 @@
           if (usedBox === 'default') nextIndex = candidates.length;
           else if (usedBox && candidates[nextIndex] &&
                    candidates[nextIndex].slot === usedBox) nextIndex++;
-          if (nextIndex < candidates.length) return tryCandidate(nextIndex, false);
+          if (nextIndex < candidates.length) {
+            // Load/rate reject ke baad foran nahi — ruk kar agli
+            // koshish, taake load guzar jaye.
+            return sleepMs(4000).then(function () {
+              return tryCandidate(nextIndex, false);
+            });
+          }
         }
         if (!retried && isRetryableError(err)) {
-          return tryCandidate(index, true);
+          return sleepMs(isLoadError(err) ? 4000 : 2000).then(function () {
+            return tryCandidate(index, true);
+          });
         }
         var decorated = decorateError(err,
           { slot: cand.slot, fallbackSlot: cand.fallbackSlot, apiKey: opts.apiKey },
@@ -808,10 +845,9 @@
     }
   }
 
-  // Batch awaz ek WAV mein. Lamba segment/batch khud chhoti batches
-  // mein bant jata hai; jo sub-batch fail ho us ki jagah khamoshi aa
-  // jati hai aur error report mein rehta hai (blob.errors,
-  // blob.requestCount = asal koshishen, blob.plannedRequests).
+  // Batch awaz ek WAV mein. Jo batch fail ho woh chhoti batches
+  // mein dobara banti hai; aakhir mein bhi fail ho to asal error
+  // throw hota hai — khamoshi bhar kar WAV kabhi nahi banti.
   function synthesizeBatch(segments, opts) {
     opts = opts || {};
     var texts = (segments || []).map(function (t) { return String(t || '').trim(); });
@@ -824,26 +860,45 @@
       plannedRequests: plan.requestCount, requests: 0,
       errors: [], silentSegments: [], model: batchModel()
     };
+    function processPieces(pieces, depth) {
+      return attemptBatch(pieces, opts, report)
+        .then(function (result) { return pcmBytesFromWavBlob(result.blob); })
+        .catch(function (err) {
+          var quota = isQuotaError(err);
+          if (pieces.length > 1 && !(quota && depth >= 1)) {
+            var half = Math.ceil(pieces.length / 2);
+            return new Promise(function (resolve) {
+              setTimeout(resolve, quota ? 6000 : (isLoadError(err) ? 4000 : 0));
+            }).then(function () {
+              return processPieces(pieces.slice(0, half), depth + 1);
+            }).then(function (firstPcm) {
+              return processPieces(pieces.slice(half), depth + 1)
+                .then(function (secondPcm) {
+                  var joined = new Uint8Array(firstPcm.length + secondPcm.length);
+                  joined.set(firstPcm, 0);
+                  joined.set(secondPcm, firstPcm.length);
+                  return joined;
+                });
+            });
+          }
+          report.errors.push(err);
+          pieces.forEach(function (piece) {
+            if (report.silentSegments.indexOf(piece.orig) < 0) {
+              report.silentSegments.push(piece.orig);
+            }
+          });
+          err.silentSegments = report.silentSegments.slice();
+          err.requestCount = report.requests;
+          throw err;
+        });
+    }
     var chain = Promise.resolve([]);
     plan.batches.forEach(function (batch) {
       chain = chain.then(function (pcmParts) {
-        return attemptBatch(batch.pieces, opts, report)
-          .then(function (result) { return pcmBytesFromWavBlob(result.blob); })
-          .catch(function (err) {
-            report.errors.push(err);
-            batch.pieces.forEach(function (piece) {
-              if (report.silentSegments.indexOf(piece.orig) < 0) {
-                report.silentSegments.push(piece.orig);
-              }
-            });
-            var parts = batch.pieces.map(function (p) { return silentPcmBytes(p.text); });
-            var total = parts.reduce(function (s, p) { return s + p.length; }, 0);
-            var joined = new Uint8Array(total);
-            var at = 0;
-            parts.forEach(function (p) { joined.set(p, at); at += p.length; });
-            return joined;
-          })
-          .then(function (pcm) { pcmParts.push(pcm); return pcmParts; });
+        return processPieces(batch.pieces, 0).then(function (pcm) {
+          pcmParts.push(pcm);
+          return pcmParts;
+        });
       });
     });
     return chain.then(function (pcmParts) {
@@ -939,8 +994,15 @@
         var rest = best(idx + 1, chosen + 1, runs[idx].mid);
         if (rest) {
           var fit = Math.abs(runs[idx].mid - expected[chosen]) / duration;
+          // Separator (<long pause>) ki khamoshi sab se lambi hoti
+          // hai; options ke beech wali qudrati khamoshi us se chhoti.
+          // Lambai ko zyada wazan do — pehle fit ka wazan itna tha
+          // ke options ke beech (B ke baad) wali khamoshi separator
+          // samajh kar cut lag jata tha, phir pehle 2 options bol
+          // kar timer chal jata aur C/D jawab ke baad aate thay
+          // (owner shikayat 2026-12-24, dobara aayi hui ghalti).
           take = {
-            score: Math.min(runs[idx].len, 1.8) - fit * 2 + rest.score,
+            score: Math.min(runs[idx].len, 2.2) * 3 - fit * 1.5 + rest.score,
             picks: [runs[idx]].concat(rest.picks)
           };
         }
@@ -976,18 +1038,60 @@
       }
       clips.push(clip);
     }
+    // Har clip ki lambai us ke text se naapo. Galat cut (masalan
+    // options wala clip sirf pehle 2 options par kat gaya) to woh
+    // clip apne text ke hisaab se ghair-mamooli tez (chars/second
+    // bohat zyada) hoga aur agla clip ghair-mamooli sust. Aisi
+    // surat mein guess nahi — split fail, caller chhoti batch se
+    // dobara banayega (aakhir mein har segment alag request, jahan
+    // cut lagta hi nahi).
+    var rates = clips.map(function (clip, i) {
+      var chars = String(texts[i] || '').replace(/<long pause>/g, ' ').trim().length;
+      return chars / Math.max(0.4, clip.duration);
+    });
+    var sorted = rates.slice().sort(function (a, b) { return a - b; });
+    var median = sorted[Math.floor(sorted.length / 2)] || 0;
+    for (var v = 0; v < clips.length; v++) {
+      var charsV = String(texts[v] || '').replace(/<long pause>/g, ' ').trim().length;
+      if (charsV >= 25 && clips[v].duration < charsV / 30) {
+        throw new Error('Batch voice split failed: segment ' + (v + 1) +
+          ' ka clip text ke hisaab se bohat chhota hai (' +
+          clips[v].duration.toFixed(1) + 's, ' + charsV + ' chars) — galat cut ka shak.');
+      }
+      if (median > 0 && charsV >= 25 &&
+          (rates[v] > median * 1.9 || rates[v] < median * 0.42)) {
+        throw new Error('Batch voice split failed: segment ' + (v + 1) +
+          ' ki raftaar baqi clips se mel nahi khati (' +
+          rates[v].toFixed(1) + ' chars/s, darmiyani ' + median.toFixed(1) +
+          ') — galat cut ka shak.');
+      }
+    }
     return clips;
   }
 
   // Batch awaz, har asal segment ke liye ek AudioBuffer. Planner
-  // lambi batch ko chhoti batches mein bant deta hai; jo sub-batch
-  // fail ho (retry/fallback ke baad bhi) us ke segments khamosh
-  // buffer ban jate hain — poori video nahi rukti — aur saaf error
-  // clips.errors mein aata hai (key box + model ke naam ke saath).
+  // lambi batch ko chhoti batches mein bant deta hai.
+  // Owner order 2026-12-24 (31 sawal wali video mein 15 khamosh):
+  // jo batch fail ho, us ke segments khamoshi se NAHI bharay
+  // jayenge — batch aadhi, phir aur chhoti, aakhir mein har
+  // segment alag request se dobara banta hai. Quota/limit par ek
+  // dafa chhoti batch ki koshish (thodi dair ruk kar), phir asal
+  // error saaf report mein. Jo awaz ban chuki hai woh cache se
+  // aati hai, dobara nahi banti. Aakhir mein bhi jo segment na
+  // bane woh silentSegments + errors mein aata hai aur caller
+  // video banane se pehle ruk jata hai — khamosh video nahi banti.
   // clips.requestCount = asal Gemini koshishen (retry samet),
-  // clips.plannedRequests = planner ki ginti, clips.silentSegments
-  // = khamosh hue segment number.
+  // clips.plannedRequests = planner ki ginti.
+  // Queue wrapper: awaz ki requests aik sath nahi jayengi, ek ke
+  // baad ek chalengi — load/rate reject kam hoga.
   function synthesizeBatchSegments(texts, audioCtx, opts) {
+    var run = voiceQueue.then(function () {
+      return synthesizeBatchSegmentsInner(texts, audioCtx, opts);
+    });
+    voiceQueue = run.then(function () {}, function () {});
+    return run;
+  }
+  function synthesizeBatchSegmentsInner(texts, audioCtx, opts) {
     opts = opts || {};
     var clean = (texts || []).map(function (t) { return String(t || '').trim(); });
     if (!clean.some(function (t) { return t.length > 0; })) {
@@ -999,39 +1103,72 @@
       plannedRequests: plan.requestCount, requests: 0,
       errors: [], silentSegments: [], model: batchModel()
     };
-    var pieceClips = {}; // "orig:pieceIndex" -> buffer; tartib pieces se
-    var pieceOrder = [];
-    plan.pieces.forEach(function (piece, i) { pieceOrder.push(i); });
-    var chain = Promise.resolve();
-    plan.batches.forEach(function (batch) {
-      chain = chain.then(function () {
-        return attemptBatch(batch.pieces, opts, report)
-          .then(function (result) { return decodeWav(result.blob, audioCtx); })
-          .then(function (buffer) {
-            return splitBatchBuffer(buffer,
-              batch.pieces.map(function (p) { return p.text; }), audioCtx);
-          })
-          .then(function (clips) {
-            batch.pieces.forEach(function (piece, i) {
-              pieceClips[plan.pieces.indexOf(piece)] = clips[i];
-            });
-          })
-          .catch(function (err) {
-            var decorated = err && err.segments ? err
-              : decorateError(err, opts, batchModel());
-            if (!decorated.segments) {
-              decorated.segments = batch.pieces.map(function (p) { return p.orig; });
-            }
-            report.errors.push(decorated);
-            batch.pieces.forEach(function (piece) {
-              pieceClips[plan.pieces.indexOf(piece)] =
-                silentBuffer(piece.text, audioCtx);
-              if (report.silentSegments.indexOf(piece.orig) < 0) {
-                report.silentSegments.push(piece.orig);
-              }
-            });
-          });
+    var pieceClips = {}; // piece index -> buffer
+    function assign(piece, clip) {
+      pieceClips[plan.pieces.indexOf(piece)] = clip;
+    }
+    function recordFailure(pieces, err) {
+      var decorated = err && err.segments ? err
+        : decorateError(err, opts, batchModel());
+      if (err && err.unsupported) decorated.unsupported = true;
+      if (!decorated.segments) {
+        decorated.segments = pieces.map(function (p) { return p.orig; });
+      }
+      report.errors.push(decorated);
+      pieces.forEach(function (piece) {
+        assign(piece, silentBuffer(piece.text, audioCtx));
+        if (report.silentSegments.indexOf(piece.orig) < 0) {
+          report.silentSegments.push(piece.orig);
+        }
       });
+    }
+    function processPieces(pieces, depth) {
+      var missing = [];
+      pieces.forEach(function (piece) {
+        var cached = voiceClipCache[voiceCacheKey(piece.text, opts)];
+        if (cached) assign(piece, cached);
+        else missing.push(piece);
+      });
+      if (!missing.length) return Promise.resolve();
+      return attemptBatch(missing, opts, report)
+        .then(function (result) { return decodeWav(result.blob, audioCtx); })
+        .then(function (buffer) {
+          return splitBatchBuffer(buffer,
+            missing.map(function (p) { return p.text; }), audioCtx);
+        })
+        .then(function (clips) {
+          missing.forEach(function (piece, i) {
+            voiceClipCache[voiceCacheKey(piece.text, opts)] = clips[i];
+            assign(piece, clips[i]);
+          });
+        })
+        .catch(function (err) {
+          var quota = isQuotaError(err);
+          if (missing.length > 1 && !(quota && depth >= 1)) {
+            // Chhoti batch se dobara: aadha aadha kar ke. Limit
+            // wali ghalti par thoda ruk kar, taake rate limit
+            // guzar jaye.
+            var wait = quota ? 6000 : (isLoadError(err) ? 4000 : 0);
+            var half = Math.ceil(missing.length / 2);
+            var first = missing.slice(0, half);
+            var second = missing.slice(half);
+            return new Promise(function (resolve) {
+              setTimeout(resolve, wait);
+            }).then(function () {
+              return processPieces(first, depth + 1);
+            }).then(function () {
+              return processPieces(second, depth + 1);
+            });
+          }
+          recordFailure(missing, err);
+        });
+    }
+    var chain = Promise.resolve();
+    plan.batches.forEach(function (batch, batchIdx) {
+      chain = chain.then(function () {
+        // Batches ke beech chhota waqfa — rate/load reject kam ho.
+        return batchIdx ? sleepMs(800) : null;
+      }).then(function () { return processPieces(batch.pieces, 0); });
     });
     return chain.then(function () {
       var byOrig = clean.map(function () { return []; });

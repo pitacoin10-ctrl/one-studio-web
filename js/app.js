@@ -3210,6 +3210,7 @@
     var voiceFailed = 0;
     var voiceRequests = 0;
     var silentSegments = [];
+    var voiceErrors = [];
     var topic = videoTopicFor(questions);
     // Read the pick straight from Settings at render time, so the
     // countdown in the video can never differ from what is shown.
@@ -3228,12 +3229,34 @@
         outroAudio = a.outro;
         voiceRequests = a.requestCount || 0;
         silentSegments = a.silentSegments || [];
+        voiceErrors = a.errors || [];
         voiceFailed = a.perQuestion.filter(function (x) {
           return !x.question && !x.options && !x.answer;
         }).length;
       });
     }
     return prep.then(function () {
+      // Owner order 2026-12-24: awaz adhoori ho to video NAHI
+      // banegi. Pehle khamosh segments ke sath video ban jati thi
+      // (31 mein 15 khamosh). Ab chhoti batch retry ke baad bhi
+      // jo hisa na bane, yahin ruk kar asal error dikhta hai.
+      // Jo awaz ban chuki hai woh cache mein hai — dobara Make
+      // Video par sirf khamosh hisse baneinge, quota zaya nahi.
+      if (Gemini.hasVoice() && (silentSegments.length || voiceFailed)) {
+        var firstErr = voiceErrors.length
+          ? String(voiceErrors[0].message || voiceErrors[0])
+          : 'awaz ke kuch hisse nahi bane';
+        var err = new Error('Awaz adhoori hai — video nahi banai. ' +
+          silentSegments.length + ' hisse khamosh reh gaye' +
+          (silentSegments.length
+            ? ' (' + silentSegments.slice(0, 8).join(', ') +
+              (silentSegments.length > 8 ? '…' : '') + ')'
+            : '') +
+          '. Asal error: ' + firstErr +
+          ' — jo awaz ban chuki hai woh yaad hai, dobara Make Video dabane par sirf khamosh hisse baneinge.');
+        err.voiceIncomplete = true;
+        throw err;
+      }
       return Render.renderVideo(Object.assign(renderOptsBase(questions, topic), {
         questions: questions,
         topic: topic,
@@ -3270,6 +3293,10 @@
       if (err && (err.cancelled || /cancel/i.test(err.message || ''))) {
         setProgress(0, 'Render cancel ho gaya — koi video save nahi hui, sawal used bhi nahi hue.');
         toast('Render cancel ho gaya.');
+      } else if (err && err.voiceIncomplete) {
+        setProgress(0, err.message);
+        toast('Awaz adhoori hai — video nahi banai. Error neeche likha hai.');
+        console.error(err);
       } else {
         setProgress(0, 'Render failed: ' + err.message);
         console.error(err);
@@ -3506,6 +3533,7 @@
     var voiceFailed = 0;
     var voiceRequests = 0;
     var silentItems = [];
+    var finVoiceErrors = [];
     finSetProgress(0, label + ' — preparing…');
     var prep = Promise.resolve();
     if (Gemini.hasVoice() || Array.isArray(window.__financeAudio)) {
@@ -3516,10 +3544,25 @@
         audio = a.results || a;
         voiceRequests = a.requestCount || 0;
         silentItems = a.silentItems || [];
+        finVoiceErrors = a.errors || [];
         voiceFailed = audio.filter(function (x) { return !x.question && !x.answer; }).length;
       });
     }
     return prep.then(function () {
+      // Awaz adhoori ho to finance video bhi nahi banegi
+      // (owner order 2026-12-24, quiz wali hi baat).
+      if ((Gemini.hasVoice() || Array.isArray(window.__financeAudio)) &&
+          (silentItems.length || voiceFailed)) {
+        var firstErr = finVoiceErrors.length
+          ? String(finVoiceErrors[0].message || finVoiceErrors[0])
+          : 'awaz ke kuch hisse nahi bane';
+        var err = new Error('Awaz adhoori hai — video nahi banai. Item ' +
+          silentItems.map(function (i) { return i + 1; }).join(', ') +
+          ' khamosh reh gaye. Asal error: ' + firstErr +
+          ' — jo awaz ban chuki hai woh yaad hai, dobara dabane par sirf khamosh hisse baneinge.');
+        err.voiceIncomplete = true;
+        throw err;
+      }
       return Render.renderFinanceVideo({
         items: items,
         lang: finState.lang,
@@ -3548,6 +3591,11 @@
         finSetProgress(0, 'Render cancel ho gaya — koi video save nahi hui.');
         window.__financeRenderDone = { ok: false, error: 'cancelled' };
         toast('Render cancel ho gaya.');
+      } else if (err && err.voiceIncomplete) {
+        finSetProgress(0, err.message);
+        toast('Awaz adhoori hai — video nahi banai. Error neeche likha hai.');
+        window.__financeRenderDone = { ok: false, error: err.message };
+        console.error(err);
       } else {
         finSetProgress(0, 'Render failed: ' + err.message);
         window.__financeRenderDone = { ok: false, error: err.message };
