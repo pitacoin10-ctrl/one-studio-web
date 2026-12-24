@@ -37,6 +37,16 @@
     return BATCH_MODELS.indexOf(m) >= 0 ? m : BATCH_MODEL;
   }
 
+  // Owner order 2026-12-24: English ahista, jaisay Urdu bolta hai,
+  // taake Pakistan ke students samajh saken. Urdu script wali awaz
+  // waisi hi; English slow + clear style mein.
+  var ENGLISH_SLOW_STYLE = 'Speaking slowly and clearly in simple English for Pakistani school students, slow steady pace, clear pauses between phrases, pronounce every word fully, do not rush';
+  function voiceStyleFor(text) {
+    return /[\u0600-\u06FF]/.test(text || '')
+      ? 'Clear, friendly quiz host, steady pace'
+      : ENGLISH_SLOW_STYLE;
+  }
+
   var VOICES = [
     'Kore', 'Puck', 'Charon', 'Fenrir', 'Aoede',
     'Zephyr', 'Leda', 'Callirrhoe', 'Autonoe', 'Enceladus'
@@ -208,7 +218,9 @@
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        contents: [{ parts: [{ text: text }] }],
+        contents: [{ parts: [model.indexOf('gemini-3.8') === 0
+          ? { text: text, speechMetadata: { style: voiceStyleFor(text) } }
+          : { text: text }] }],
         generationConfig: {
           responseModalities: ['AUDIO'],
           speechConfig: {
@@ -343,7 +355,7 @@
         annotations: [{
           type: 'speech_metadata',
           speaker: 'Speaker ' + (1 + (i % 2)),
-          style: 'Clear, friendly quiz host, steady pace'
+          style: voiceStyleFor(segment)
         }]
       };
     });
@@ -565,6 +577,7 @@
     decodeWav: decodeWav,
     testKey: testKey,
     slugifySlot: slugifySlot,
+    voiceStyleFor: voiceStyleFor,
     listKeys: listKeys,
     saveKey: saveKey,
     deleteKey: deleteKey
