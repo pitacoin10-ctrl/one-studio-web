@@ -346,7 +346,7 @@
     if (!hasAuth()) {
       return '☁ Bank abhi sirf is browser mein hai. Page refresh karke password likhein — phir bank Cloudflare par save hoga aur wahin se show hoga.' + warning;
     }
-    if (cloud.state === 'loading') return '☁ Cloudflare se bank la raha hoon…' + warning;
+    if (cloud.state === 'loading') return '☁ ' + (cloud.message || 'Cloudflare se bank la raha hoon…') + warning;
     if (cloud.state === 'saving') return '☁ Bank Cloudflare par save ho raha hai…' + warning;
     if (cloud.state === 'cloud') {
       return '☁ Bank Cloudflare par hai — ' + bank.length + ' sawal wahin se show ho rahe hain.' +
@@ -528,13 +528,33 @@
   // GitHub se MCQs import (owner order 2026-12-24): Cloudflare bank
   // sirf sample jitna ho to GitHub Pages par rakhi encrypted file
   // Worker ko bhej do; Worker khol kar bank bana deta hai, phir
-  // taza bank wahin se aa jata hai. Ek session mein ek hi koshish.
-  var githubImportTried = false;
+  // taza bank wahin se aa jata hai.
+  // Fix 2026-12-24 (owner ko sirf 10 sawal show hue): pehle ek
+  // session mein sirf ek koshish hoti thi aur import ke foran baad
+  // Cloudflare KV purana 10-sawal wala bank wapas de deta tha
+  // (KV har jagah show honay mein ~1 minute le sakta hai), to page
+  // 10 par hi ruk jata tha. Ab: import ke baad bank show honay tak
+  // thodi thodi der baad dobara parha jata hai, ghalti ho to khud
+  // dobara koshish hoti hai (zyada se zyada 3 dafa), aur haalat
+  // Dashboard par bhi likhi aati hai.
+  var githubImportPromise = null;
+  var githubImportRetries = 0;
+  function waitForImportedBank(triesLeft) {
+    return syncFromCloud(true).then(function () {
+      if (bank.length > 10) { githubImportRetries = 0; return true; }
+      if (triesLeft <= 1) {
+        setCloudState('error', 'MCQs import ho gaye hain lekin Cloudflare se show honay mein der ho rahi hai — thodi der baad Bank screen par ☁ refresh dabayen.');
+        return false;
+      }
+      setCloudState('loading', 'MCQs import ho gaye — Cloudflare se bank show ho raha hai, thoda intezar karein…');
+      return new Promise(function (resolve) { setTimeout(resolve, 4000); })
+        .then(function () { return waitForImportedBank(triesLeft - 1); });
+    });
+  }
   function importFromGithub() {
-    if (githubImportTried) return Promise.resolve(false);
-    githubImportTried = true;
+    if (githubImportPromise) return githubImportPromise;
     setCloudState('loading', 'GitHub se MCQs import ho rahe hain…');
-    return fetch('bank-import.enc')
+    githubImportPromise = fetch('bank-import.enc?v=github-import2-20261224', { cache: 'no-store' })
       .then(function (resp) {
         if (!resp.ok) throw new Error('GitHub import file HTTP ' + resp.status);
         return resp.arrayBuffer();
@@ -555,19 +575,32 @@
         });
       })
       .then(function (json) {
-        if (json.imported) return syncFromCloud();
+        // imported ho ya pehle se import shuda (skipped) — dono
+        // haalaton mein asal bank show honay tak intezar karo.
+        if (json.imported || json.skipped) return waitForImportedBank(12);
         return false;
       })
       .catch(function (err) {
-        setCloudState('error', err.message);
+        githubImportRetries++;
+        if (githubImportRetries <= 3 && bank.length <= 10) {
+          setCloudState('error', 'MCQs import nahi hue: ' + err.message + ' — 15 second baad khud dobara koshish hogi.');
+          setTimeout(function () { if (bank.length <= 10) syncFromCloud(); }, 15000);
+        } else {
+          setCloudState('error', 'MCQs import nahi hue: ' + err.message + ' — Bank screen par ☁ refresh dabayen.');
+        }
         return false;
+      })
+      .then(function (ok) {
+        githubImportPromise = null;
+        return ok;
       });
+    return githubImportPromise;
   }
 
   // Cloudflare se bank lao aur show karo. Cloudflare khaali ho aur
   // is browser mein asal bank ho to pehli dafa wohi bank Cloudflare
   // par chala jata hai (migration) — sample set nahi bheja jata.
-  function syncFromCloud() {
+  function syncFromCloud(skipImport) {
     if (!hasAuth()) {
       setCloudState('local');
       return Promise.resolve(false);
@@ -592,7 +625,11 @@
             cloud.dirtyWhileLoading = false;
             return pushToCloud();
           }
-          if ((json.questions || []).length <= 10) return importFromGithub();
+          if ((json.questions || []).length <= 10) {
+            // Import ke baad KV der se show kare to purana 10 wala
+            // bank local par na likho — intezar wala rasta chalega.
+            return skipImport ? false : importFromGithub();
+          }
           bank = validQuestions(json.questions);
           if (json.review && typeof json.review === 'object') {
             try { localStorage.setItem(REVIEW_STORAGE, JSON.stringify(json.review)); } catch (e) { /* blocked */ }
@@ -606,7 +643,7 @@
         // Cloudflare par abhi bank nahi hai.
         cloud.updatedAt = '';
         if (bank.length && !isSampleOnly()) return pushToCloud();
-        return importFromGithub();
+        return skipImport ? false : importFromGithub();
         cloud.lastSyncAt = Date.now();
         setCloudState('cloud');
         return true;

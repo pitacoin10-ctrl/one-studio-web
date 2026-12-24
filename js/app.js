@@ -1694,6 +1694,9 @@
   function renderDashboard() {
     var stats = $('dashStats');
     if (!stats) return;
+    // Bank/import ki haalat Dashboard par bhi dikhe — owner ko
+    // sirf "10 sawal" dekh kar andaza na lagana pare.
+    if ($('dashBankStatus')) $('dashBankStatus').textContent = Bank.cloudStatusText();
     var verified = Bank.all.filter(function (q) { return questionStatus(q) === 'verified'; }).length;
     var queue = reviewQueue().length;
     var videos = videoHistory();
