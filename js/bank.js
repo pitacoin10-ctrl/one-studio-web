@@ -524,6 +524,46 @@
     });
   }
 
+
+  // GitHub se MCQs import (owner order 2026-12-24): Cloudflare bank
+  // sirf sample jitna ho to GitHub Pages par rakhi encrypted file
+  // Worker ko bhej do; Worker khol kar bank bana deta hai, phir
+  // taza bank wahin se aa jata hai. Ek session mein ek hi koshish.
+  var githubImportTried = false;
+  function importFromGithub() {
+    if (githubImportTried) return Promise.resolve(false);
+    githubImportTried = true;
+    setCloudState('loading', 'GitHub se MCQs import ho rahe hain…');
+    return fetch('bank-import.enc')
+      .then(function (resp) {
+        if (!resp.ok) throw new Error('GitHub import file HTTP ' + resp.status);
+        return resp.arrayBuffer();
+      })
+      .then(function (buf) {
+        return workerLogin().then(function (token) {
+          return fetch(WORKER_URL + '/bank-import', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/octet-stream', 'Authorization': 'Bearer ' + token },
+            body: buf
+          });
+        });
+      })
+      .then(function (resp) {
+        return resp.json().catch(function () { return {}; }).then(function (json) {
+          if (!resp.ok) throw new Error(json.error || ('Import HTTP ' + resp.status));
+          return json;
+        });
+      })
+      .then(function (json) {
+        if (json.imported) return syncFromCloud();
+        return false;
+      })
+      .catch(function (err) {
+        setCloudState('error', err.message);
+        return false;
+      });
+  }
+
   // Cloudflare se bank lao aur show karo. Cloudflare khaali ho aur
   // is browser mein asal bank ho to pehli dafa wohi bank Cloudflare
   // par chala jata hai (migration) — sample set nahi bheja jata.
@@ -552,6 +592,7 @@
             cloud.dirtyWhileLoading = false;
             return pushToCloud();
           }
+          if ((json.questions || []).length <= 10) return importFromGithub();
           bank = validQuestions(json.questions);
           if (json.review && typeof json.review === 'object') {
             try { localStorage.setItem(REVIEW_STORAGE, JSON.stringify(json.review)); } catch (e) { /* blocked */ }
@@ -565,6 +606,7 @@
         // Cloudflare par abhi bank nahi hai.
         cloud.updatedAt = '';
         if (bank.length && !isSampleOnly()) return pushToCloud();
+        return importFromGithub();
         cloud.lastSyncAt = Date.now();
         setCloudState('cloud');
         return true;
