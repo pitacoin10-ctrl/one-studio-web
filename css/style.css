@@ -404,9 +404,29 @@ input.tick:focus-visible,.check-line input[type=checkbox]:focus-visible{outline:
 @media (max-width:420px){ .video-grid{grid-template-columns:1fr} }
 [hidden]{display:none!important}
 .hint{overflow-wrap:anywhere}
-.sticky-make{bottom:12px;background:#fff;border:1px solid var(--line);border-radius:16px;
-  padding:10px;box-shadow:0 14px 40px rgba(10,28,56,.22);z-index:6}
-@media (max-width:860px){.sticky-make{bottom:calc(92px + env(safe-area-inset-bottom))}}
+/* Make Video bar — CHHOTI + BOTTOM FIXED (owner 2026-12-24: "Is ka
+   chota kr k bottom mn stick kro", phir "Ye bottom mn fix ni hua na
+   size chota hua h"): pehle position:sticky tha, is liye bar apni asal
+   jagah (form ke aakhir) par aati thi, bottom par fix thi hi nahi, aur
+   Make Video do lines mein bara aata tha. Ab position:fixed hai: New
+   Video screen par hamesha bottom par (mobile par bottom nav ke bilkul
+   oopar), scroll se nahi hilti, ek hi line, dono button chhote. */
+.sticky-make{position:fixed;left:calc(50vw + 119px);transform:translateX(-50%);
+  width:min(720px,calc(100vw - 290px));bottom:14px;z-index:45;flex-wrap:nowrap;gap:6px;
+  background:#fff;border:1px solid var(--line);border-radius:14px;
+  padding:6px;box-shadow:0 10px 30px rgba(10,28,56,.24)}
+.sticky-make .btn{flex:1 1 0;min-width:0;min-height:40px;padding:6px 10px;
+  font-size:13.5px;border-radius:10px;white-space:nowrap}
+.sticky-make .btn.big{flex:1.1 1 0;min-height:40px;font-size:14.5px}
+/* bar bottom par hai to New Video ka aakhri hissa us ke peeche na chhupe */
+.main:has(#view-new.active){padding-bottom:96px}
+@media (max-width:860px){
+  .sticky-make{left:12px;right:12px;transform:none;width:auto;
+    bottom:calc(78px + env(safe-area-inset-bottom))}
+  .sticky-make .btn{font-size:12.5px;padding:6px 6px}
+  .sticky-make .btn.big{font-size:14px}
+  .main:has(#view-new.active){padding-bottom:calc(156px + env(safe-area-inset-bottom))}
+}
 
 /* Owner password lock (2026-12-24): app khulte hi lock screen,
    sahi OWNER_PASSWORD (Cloudflare par check) ke baghair app nahi khulti. */
