@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="light" />
 <title>One Studio Web — Money Quiz Studio</title>
-<link rel="stylesheet" href="css/style.css?v=unselectall-20261224" />
+<link rel="stylesheet" href="css/style.css?v=videosets-20261224" />
 </head>
 <body class="locked">
 <div class="lock-screen" id="lockScreen" role="dialog" aria-modal="true" aria-labelledby="lockTitle">
@@ -31,6 +31,7 @@
       <button type="button" data-nav="bank">▤ Question Bank <span class="count" id="navBankCount">0</span></button>
       <button type="button" data-nav="review">✓ Review Queue <span class="count" id="navReviewCount">0</span></button>
       <button type="button" data-nav="videos">▶ My Videos</button>
+      <button type="button" data-nav="sets">🗂 Video Sets <span class="count" id="navSetsCount">0</span></button>
       <button type="button" data-nav="design">🎨 Design Studio</button>
       <button type="button" data-nav="finance">123 Finance</button>
       <button type="button" data-nav="settings">⚙ Settings</button>
@@ -348,6 +349,7 @@
       <div class="selection-bar" id="bankSelectionBar" hidden>
         <b id="selectionBarText">0 selected</b>
         <button type="button" class="btn primary small" id="useSelectedBtn" aria-label="Use selected in video">▶ Use in video</button>
+        <button type="button" class="btn small" id="saveSetBtn" aria-label="Save selected as video set">💾 Save set</button>
         <button type="button" class="btn small" id="exportSelectedBtn" aria-label="Export selected">Export</button>
         <button type="button" class="btn small" id="unselectAllBtn" aria-label="Unselect all questions">✕ Unselect all</button>
       </div>
@@ -372,6 +374,38 @@
       <div class="toolbar"><div class="spacer"></div>
         <button type="button" class="btn primary" data-nav="new">+&nbsp; New Video</button></div>
       <div class="video-grid" id="videoGrid"></div>
+    </section>
+
+    <!-- ============ Video Sets (owner 2026-12-24) ============
+         Sawal select karke set bana kar Cloudflare par save karein;
+         video baad mein (screen on ho to) isi set se banegi. -->
+    <section class="view" id="view-sets">
+      <div class="sync-note"><span class="sync-ico">🗂</span><div><b>Video Sets</b><br/>
+        Bank mein sawal select karke <b>💾 Save set</b> dabayein — set <b>Cloudflare par save</b> ho jata hai,
+        is browser par nahi. Phir jab chahein <b>▶ Video banao</b> se wohi sawal New Video mein load ho jayenge.
+        Video screen on rehne par banti hai; upload se pehle aap se poochha jayega.</div></div>
+      <div class="card">
+        <h2>Naya set — maujooda selection se</h2>
+        <p class="muted" id="setSelectionHint">Bank mein sawal select karein, phir yahan naam likh kar save karein.</p>
+        <div class="toolbar">
+          <div class="search"><input id="setNameInput" type="text" aria-label="Set name"
+            placeholder="Set ka naam — masalan: Class 10 Chemistry Urdu, 10 sawal" autocomplete="off" /></div>
+          <button type="button" class="btn primary" id="createSetBtn">💾 Set save karein</button>
+          <button type="button" class="btn" data-nav="bank">Bank mein select karein</button>
+        </div>
+        <p class="muted" id="setsStatus" aria-live="polite"></p>
+      </div>
+      <div class="toolbar">
+        <div class="seg bank-filter" id="setsFilter" role="group" aria-label="Set status filter">
+          <button type="button" aria-pressed="true" data-sets-filter="all" class="active">Sab sets</button>
+          <button type="button" aria-pressed="false" data-sets-filter="pending">Pending</button>
+          <button type="button" aria-pressed="false" data-sets-filter="done">Done</button>
+        </div>
+        <div class="spacer"></div>
+        <button type="button" class="btn small" id="setsRefreshBtn">☁ Cloudflare se refresh</button>
+      </div>
+      <p class="muted" id="setsSummary"></p>
+      <div class="set-grid" id="setsList"></div>
     </section>
 
     <!-- ============ Design Studio ============ -->
@@ -606,6 +640,7 @@
 </nav>
 <div class="sheet-backdrop" id="sheetBackdrop" hidden></div>
 <div class="more-sheet" id="moreSheet" hidden role="dialog" aria-label="More screens">
+  <button type="button" data-nav="sets">🗂 Video Sets <span class="count" id="sheetSetsCount">0</span></button>
   <button type="button" data-nav="review">✓ Review Queue <span class="count" id="sheetReviewCount">0</span></button>
   <button type="button" data-nav="design">🎨 Design Studio</button>
   <button type="button" data-nav="finance">123 Finance</button>
@@ -619,11 +654,11 @@
     <div class="sheet-grid" id="subjectSheetGrid"></div>
   </div>
 <script src="js/narration.js?v=hangfix-20261224"></script>
-<script src="js/gemini.js?v=hangfix-20261224"></script>
+<script src="js/gemini.js?v=videosets-20261224"></script>
 <script src="js/bank.js?v=hangfix-20261224"></script>
 <script src="js/finance.js?v=hangfix-20261224"></script>
 <script src="js/render.js?v=urdu-right-20261224"></script>
-<script src="js/app.js?v=unselectall-20261224"></script>
+<script src="js/app.js?v=videosets-20261224"></script>
 <script src="js/lock.js?v=hangfix-20261224"></script>
 </body>
 </html>

@@ -90,6 +90,10 @@
   var lastSessionVideoId = '';
   var renderRunning = false;
   var CHECKS_KEY = 'one-studio-web-ai-checks-v1';
+  var SETS_KEY = 'one-studio-web-sets-v1'; // sirf cache, asal Cloudflare par
+  var videoSets = null; // null = abhi load nahi hue
+  var setsFilter = 'all'; // all | pending | done
+  var setsCloudBusy = false;
   var guardCache = {};
   var statusVersion = 0; // review/AI faisla badle to bank index taza bane
 
@@ -971,6 +975,7 @@
       if (!cloudLoadedForUnlock && Gemini.hasAuth()) {
         cloudLoadedForUnlock = true;
         loadCloudSettings();
+        refreshSetsFromCloud();
         refreshKeyBoxes();
         updateBackupKeyUI();
       }
@@ -1562,6 +1567,15 @@
       if ($('useSelectedBtn')) {
         $('useSelectedBtn').textContent = small ? '▶ Use' : '▶ Use in video';
       }
+      if ($('saveSetBtn')) {
+        $('saveSetBtn').textContent = small ? '💾 Set' : '💾 Save set';
+      }
+      if ($('exportSelectedBtn')) {
+        $('exportSelectedBtn').textContent = small ? '⬇' : 'Export';
+      }
+      if ($('unselectAllBtn')) {
+        $('unselectAllBtn').textContent = small ? '✕' : '✕ Unselect all';
+      }
     }
   }
   function quickSelectBank(n) {
@@ -1687,6 +1701,285 @@
     ['navReviewCount', 'sheetReviewCount'].forEach(function (id) {
       if ($(id)) $(id).textContent = reviewCount;
     });
+    updateSetsBadge();
+  }
+
+  /* ---------- Video Sets (owner order 2026-12-24) ----------
+     "Aik tab bnao js pr videos k set save hn" + sets Cloudflare
+     par save hon taake video baad mein ban sakay. Set = naam +
+     select kiye hue sawal (bank keys) + settings snapshot +
+     pending/done status. Asal copy Cloudflare Worker /sets (KV)
+     par hai; is browser mein sirf cache hai. Kuch delete nahi
+     hota jab tak owner khud set delete na kare. */
+  function loadSetsLocal() {
+    if (!videoSets) {
+      var saved = loadJSON(SETS_KEY, []);
+      videoSets = Array.isArray(saved) ? saved.filter(function (x) {
+        return x && x.id && x.name && Array.isArray(x.keys) && x.keys.length;
+      }) : [];
+    }
+    return videoSets;
+  }
+  function cacheSetsLocal() {
+    try { localStorage.setItem(SETS_KEY, JSON.stringify(videoSets || [])); }
+    catch (e) { /* cache best-effort, asal Cloudflare par hai */ }
+  }
+  function setsStatus(text) {
+    if ($('setsStatus')) $('setsStatus').textContent = text || '';
+  }
+  function updateSetsBadge() {
+    var pending = loadSetsLocal().filter(function (x) {
+      return x.status !== 'done';
+    }).length;
+    ['navSetsCount', 'sheetSetsCount'].forEach(function (id) {
+      if ($(id)) $(id).textContent = pending;
+    });
+  }
+  function persistSets(confirmEmpty) {
+    cacheSetsLocal();
+    updateSetsBadge();
+    if (!Gemini.hasAuth() || !Gemini.saveSets) {
+      setsStatus('Set is browser mein save hai — Cloudflare ke liye pehle unlock karein.');
+      return Promise.resolve(false);
+    }
+    setsStatus('☁ Sets Cloudflare par save ho rahe hain…');
+    return Gemini.saveSets(videoSets, confirmEmpty).then(function (r) {
+      setsStatus('☁ ' + (r.count != null ? r.count : videoSets.length) +
+        ' set Cloudflare par save hain — doosri device par bhi milenge.');
+      return true;
+    }).catch(function (err) {
+      setsStatus('Cloudflare par save nahi hue: ' + err.message +
+        ' (set is browser ke cache mein hai, dobara try karein)');
+      toast('Set Cloudflare par save nahi hua: ' + err.message, true);
+      return false;
+    });
+  }
+  function refreshSetsFromCloud() {
+    if (setsCloudBusy || !Gemini.hasAuth() || !Gemini.loadSets) {
+      return Promise.resolve(false);
+    }
+    setsCloudBusy = true;
+    return Gemini.loadSets().then(function (r) {
+      setsCloudBusy = false;
+      if (r && Array.isArray(r.sets)) {
+        // Cloudflare asal hai; local cache sirf tab rakho jab cloud
+        // khaali ho aur local mein sets hon (pehli save yahin se).
+        if (r.sets.length || !loadSetsLocal().length) {
+          videoSets = r.sets;
+          cacheSetsLocal();
+        } else {
+          persistSets(false);
+        }
+        updateSetsBadge();
+        if (currentView === 'sets') renderSets();
+        setsStatus('☁ ' + videoSets.length + ' set Cloudflare par hain.');
+        return true;
+      }
+      return false;
+    }).catch(function (err) {
+      setsCloudBusy = false;
+      setsStatus('Sets Cloudflare se nahi aaye: ' + err.message +
+        ' — cache wale sets dikh rahe hain.');
+      return false;
+    });
+  }
+  function setMetaFromQuestions(questions) {
+    function uniq(values) {
+      var seen = {}, out = [];
+      values.forEach(function (v) {
+        v = String(v || '').trim();
+        if (v && !seen[v]) { seen[v] = true; out.push(v); }
+      });
+      return out;
+    }
+    var classes = uniq(questions.map(function (q) { return q.classLevel; }));
+    var subjects = uniq(questions.map(function (q) { return q.subject; }));
+    var chapters = uniq(questions.map(function (q) { return q.chapter; }));
+    var topics = uniq(questions.map(topicOf));
+    var langs = uniq(questions.map(langOf));
+    return {
+      topic: topics.length === 1 ? topics[0] : '',
+      classLevel: classes.length === 1 ? classes[0] : '',
+      subject: subjects.length === 1 ? subjects[0] : '',
+      chapter: chapters.length === 1 ? chapters[0] : '',
+      lang: langs.length === 1 ? langs[0] : '',
+      channelName: ui.channelName || '',
+      tagline: ui.tagline || '',
+      thinkTime: ui.thinkTime,
+      aspect: ui.aspect,
+      format: ui.format,
+      template: ui.template,
+      alpMode: ui.alpMode
+    };
+  }
+  function defaultSetName(meta, count) {
+    var parts = [];
+    if (meta.classLevel) parts.push('Class ' + meta.classLevel);
+    if (meta.subject) parts.push(meta.subject);
+    else if (meta.topic) parts.push(meta.topic);
+    if (meta.lang === 'ur') parts.push('Urdu');
+    else if (meta.lang === 'en') parts.push('English');
+    if (meta.chapter) parts.push('Ch ' + meta.chapter);
+    parts.push(count + ' sawal');
+    return parts.join(' ');
+  }
+  function createSetFromSelection(name) {
+    var keys = selectionSet().slice();
+    if (!keys.length) {
+      toast('Pehle Bank mein sawal select karein, phir set save hoga.', true);
+      return null;
+    }
+    if (keys.length > 200) {
+      toast(keys.length + ' sawal select hain — ek set mein zyada se zyada 200 sawal. Selection kam karein.', true);
+      return null;
+    }
+    var questions = manualQuestions();
+    var meta = setMetaFromQuestions(questions);
+    var now = new Date().toISOString();
+    var set = {
+      id: 'set-' + Date.now().toString(36) + '-' +
+        Math.floor(Math.random() * 1e6).toString(36),
+      name: String(name || '').trim() || defaultSetName(meta, keys.length),
+      keys: keys,
+      meta: meta,
+      status: 'pending',
+      note: '',
+      createdAt: now,
+      updatedAt: now,
+      doneAt: ''
+    };
+    loadSetsLocal().unshift(set);
+    persistSets(false);
+    renderSets();
+    toast('Set save ho gaya: "' + set.name + '" (' + keys.length +
+      ' sawal) — Video Sets tab mein hai.');
+    return set;
+  }
+  function setDateLabel(iso) {
+    var d = new Date(iso || '');
+    if (isNaN(d.getTime())) return '';
+    return d.toLocaleDateString('en-GB',
+      { day: 'numeric', month: 'short', year: 'numeric' });
+  }
+  function renderSets() {
+    var list = $('setsList');
+    if (!list) return;
+    var sets = loadSetsLocal();
+    var selected = selectionSet().length;
+    if ($('setSelectionHint')) {
+      $('setSelectionHint').textContent = selected
+        ? selected + ' sawal select hain (' + voiceRequestsFor(selected) +
+          ' Gemini requests) — naam likh kar save karein, ya naam khaali chhor dein, naam khud ban jayega.'
+        : 'Bank mein sawal select karein, phir yahan naam likh kar save karein.';
+    }
+    var pending = sets.filter(function (x) { return x.status !== 'done'; }).length;
+    if ($('setsSummary')) {
+      $('setsSummary').textContent = sets.length
+        ? sets.length + ' set kul · ' + pending + ' pending · ' +
+          (sets.length - pending) + ' done — Cloudflare par save hote hain.'
+        : '';
+    }
+    document.querySelectorAll('#setsFilter button').forEach(function (b) {
+      var on = b.getAttribute('data-sets-filter') === setsFilter;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+    var shown = sets.filter(function (x) {
+      return setsFilter === 'all' ||
+        (setsFilter === 'done' ? x.status === 'done' : x.status !== 'done');
+    });
+    if (!shown.length) {
+      list.innerHTML = '<p class="empty">' + (sets.length
+        ? 'Is filter mein koi set nahi hai.'
+        : 'Abhi koi set nahi hai. Bank mein sawal select karke 💾 Save set dabayein — set Cloudflare par save ho jayega.') +
+        '</p>';
+      return;
+    }
+    var bankKeys = {};
+    Bank.all.forEach(function (q) { bankKeys[questionKey(q)] = true; });
+    list.innerHTML = shown.map(function (set) {
+      var meta = set.meta || {};
+      var missing = set.keys.filter(function (k) { return !bankKeys[k]; }).length;
+      var bits = [set.keys.length + ' sawal',
+        voiceRequestsFor(set.keys.length) + ' requests'];
+      if (meta.classLevel) bits.push('Class ' + meta.classLevel);
+      if (meta.subject) bits.push(meta.subject);
+      else if (meta.topic) bits.push(meta.topic);
+      if (meta.lang === 'ur') bits.push('Urdu');
+      else if (meta.lang === 'en') bits.push('English');
+      if (meta.chapter) bits.push('Ch ' + meta.chapter);
+      if (meta.aspect) bits.push(meta.aspect);
+      if (meta.thinkTime) bits.push('think ' + meta.thinkTime + 's');
+      if (meta.channelName) bits.push(meta.channelName);
+      if (set.createdAt) bits.push(setDateLabel(set.createdAt));
+      if (missing) bits.push('⚠ ' + missing + ' sawal bank mein nahi mile');
+      var done = set.status === 'done';
+      return '<div class="set-card' + (done ? ' done' : '') + '">' +
+        '<div class="set-top"><b class="set-name">' + esc(set.name) + '</b>' +
+        '<span class="set-status ' + (done ? 'done' : 'pending') + '">' +
+        (done ? '✓ Done' : '⏳ Pending') + '</span></div>' +
+        '<p class="meta">' + esc(bits.join(' · ')) + '</p>' +
+        (set.note ? '<p class="set-note">' + esc(set.note) + '</p>' : '') +
+        '<div class="acts">' +
+        '<button type="button" class="btn primary" data-set-use="' + esc(set.id) +
+        '">▶ Video banao</button>' +
+        '<div class="row3">' +
+        '<button type="button" class="btn small" data-set-toggle="' + esc(set.id) +
+        '">' + (done ? '↩ Pending' : '✓ Done') + '</button>' +
+        '<button type="button" class="btn small" data-set-rename="' + esc(set.id) +
+        '">✎ Rename</button>' +
+        '<button type="button" class="btn small danger" data-set-delete="' + esc(set.id) +
+        '">🗑 Delete</button>' +
+        '</div></div></div>';
+    }).join('');
+  }
+  function findSet(id) {
+    var sets = loadSetsLocal();
+    for (var i = 0; i < sets.length; i++) {
+      if (sets[i].id === id) return sets[i];
+    }
+    return null;
+  }
+  function applySet(set) {
+    if (!set) return;
+    var bankKeys = {};
+    Bank.all.forEach(function (q) { bankKeys[questionKey(q)] = true; });
+    var present = set.keys.filter(function (k) { return bankKeys[k]; });
+    var missing = set.keys.length - present.length;
+    if (!present.length) {
+      toast('Is set ke sawal bank mein nahi mile — pehle bank Cloudflare se refresh karein.', true);
+      return;
+    }
+    exactQuestions = null;
+    setSelection(present);
+    var meta = set.meta || {};
+    ui.pickMode = 'manual';
+    ui.count = present.length;
+    if ($('questionCount')) $('questionCount').value = present.length;
+    if (meta.topic) {
+      ui.topic = meta.topic;
+      if ($('videoTopic')) $('videoTopic').value = meta.topic;
+      if ($('topicValue')) $('topicValue').textContent = meta.topic;
+    }
+    if (meta.classLevel != null) ui.classLevel = meta.classLevel;
+    if (meta.subject != null) ui.subject = meta.subject;
+    if (meta.chapter != null) ui.chapter = meta.chapter;
+    if (meta.channelName) ui.channelName = meta.channelName;
+    if (meta.tagline != null) ui.tagline = meta.tagline;
+    if (meta.thinkTime) ui.thinkTime = normalizeThinkTime(meta.thinkTime);
+    if (meta.aspect === '9:16' || meta.aspect === '16:9') ui.aspect = meta.aspect;
+    if (meta.format) ui.format = meta.format;
+    if (meta.template) ui.template = meta.template;
+    if (meta.alpMode) ui.alpMode = meta.alpMode;
+    if (meta.lang === 'ur' || meta.lang === 'en') ui.lang = meta.lang;
+    saveUI();
+    syncAllControls();
+    renderTopicChips();
+    updateQuestionsRow();
+    showView('new');
+    toast('Set load ho gaya: "' + set.name + '" — ' + present.length +
+      ' sawal Manual pick mein hain.' +
+      (missing ? ' ' + missing + ' sawal bank mein nahi mile.' : ''));
   }
 
   function openQuestionForm(index, returnView) {
@@ -2154,6 +2447,7 @@
     bank: ['Question Bank', 'Search, filter, multiple selection, import/export'],
     review: ['Review Queue', 'Draft/flagged sawal verify karein'],
     videos: ['My Videos', 'Is browser mein bani hui videos'],
+    sets: ['Video Sets', 'Cloudflare par save sets — video baad mein banayein'],
     design: ['Design Studio', 'Template, rang, option/timer style, saved looks'],
     finance: ['Finance', 'Number Questions — Urdu/English sets'],
     settings: ['Settings', 'Voice password, keys, video defaults']
@@ -2174,7 +2468,7 @@
     $('pageTitle').textContent = titles[0];
     $('pageSub').textContent = titles[1];
     if ($('moreBtn')) $('moreBtn').classList.toggle('active',
-      ['review', 'design', 'finance', 'settings'].indexOf(name) >= 0);
+      ['sets', 'review', 'design', 'finance', 'settings'].indexOf(name) >= 0);
     $('moreSheet').hidden = true;
     $('sheetBackdrop').hidden = true;
     if ($('moreBtn')) $('moreBtn').setAttribute('aria-expanded', 'false');
@@ -2183,6 +2477,7 @@
     if (name === 'bank') { renderBank(); Bank.syncIfStale(); }
     if (name === 'review') renderReview();
     if (name === 'videos') renderVideos();
+    if (name === 'sets') { renderSets(); refreshSetsFromCloud(); }
     if (name === 'design') {
       // Design khulte hi Template tab, selected template wale page par.
       designTab = 'template';
@@ -3403,6 +3698,86 @@
       saveUI(); syncPickSeg(); syncCountSeg(); renderTopicChips(); updateQuestionsRow();
       showView('new');
     });
+
+    /* Video Sets (owner 2026-12-24): Bank pop se Save set, Sets
+       tab se naya set / filter / refresh, card actions delegation. */
+    if ($('saveSetBtn')) {
+      $('saveSetBtn').addEventListener('click', function () {
+        var questions = manualQuestions();
+        var meta = setMetaFromQuestions(questions);
+        var suggested = defaultSetName(meta, selectionSet().length);
+        var name = window.prompt(
+          'Set ka naam likhein (Cloudflare par save hoga):', suggested);
+        if (name === null) return;
+        if (createSetFromSelection(name)) showView('sets');
+      });
+    }
+    if ($('createSetBtn')) {
+      $('createSetBtn').addEventListener('click', function () {
+        var name = $('setNameInput') ? $('setNameInput').value : '';
+        if (createSetFromSelection(name) && $('setNameInput')) {
+          $('setNameInput').value = '';
+        }
+      });
+    }
+    if ($('setsRefreshBtn')) {
+      $('setsRefreshBtn').addEventListener('click', function () {
+        setsStatus('☁ Sets Cloudflare se aa rahe hain…');
+        refreshSetsFromCloud();
+      });
+    }
+    document.querySelectorAll('#setsFilter button').forEach(function (b) {
+      b.addEventListener('click', function () {
+        setsFilter = b.getAttribute('data-sets-filter') || 'all';
+        renderSets();
+      });
+    });
+    if ($('setsList')) {
+      $('setsList').addEventListener('click', function (ev) {
+        var btn = ev.target.closest ? ev.target.closest('button') : null;
+        if (!btn) return;
+        var useId = btn.getAttribute('data-set-use');
+        var toggleId = btn.getAttribute('data-set-toggle');
+        var renameId = btn.getAttribute('data-set-rename');
+        var deleteId = btn.getAttribute('data-set-delete');
+        if (useId) { applySet(findSet(useId)); return; }
+        if (toggleId) {
+          var set = findSet(toggleId);
+          if (!set) return;
+          set.status = set.status === 'done' ? 'pending' : 'done';
+          set.doneAt = set.status === 'done' ? new Date().toISOString() : '';
+          set.updatedAt = new Date().toISOString();
+          persistSets(false);
+          renderSets();
+          toast('Set "' + set.name + '" ab ' +
+            (set.status === 'done' ? 'Done' : 'Pending') + ' hai.');
+          return;
+        }
+        if (renameId) {
+          var rset = findSet(renameId);
+          if (!rset) return;
+          var name = window.prompt('Set ka naya naam:', rset.name);
+          if (name === null || !name.trim()) return;
+          rset.name = name.trim().slice(0, 120);
+          rset.updatedAt = new Date().toISOString();
+          persistSets(false);
+          renderSets();
+          return;
+        }
+        if (deleteId) {
+          var dset = findSet(deleteId);
+          if (!dset) return;
+          if (!window.confirm('Set "' + dset.name + '" delete kar dein? ' +
+              'Sawal bank mein rahenge, sirf set khatam hoga.')) return;
+          videoSets = loadSetsLocal().filter(function (x) {
+            return x.id !== deleteId;
+          });
+          persistSets(videoSets.length === 0);
+          renderSets();
+          toast('Set delete ho gaya: "' + dset.name + '"');
+        }
+      });
+    }
     $('exportSelectedBtn').addEventListener('click', function () {
       var selected = Bank.all.filter(isSelected);
       if (!selected.length) return;
@@ -3509,6 +3884,7 @@
       changed = true;
     }
     if (keys[KEY_TOPICS_STORAGE]) { renderKeyBoxes(); changed = true; }
+    if (keys[SETS_KEY]) { videoSets = null; updateSetsBadge(); changed = true; }
     if (!changed && !keys[LOOKS_KEY] && !keys[VIDEOS_KEY]) return;
 
     syncAllControls();
@@ -3517,6 +3893,7 @@
     else if (currentView === 'dashboard') renderDashboard();
     else if (currentView === 'review') renderReview();
     else if (currentView === 'videos') renderVideos();
+    else if (currentView === 'sets') renderSets();
     else if (currentView === 'new') {
       renderTopicChips(); updateQuestionsRow(); renderLivePreview();
     } else if (currentView === 'design') {
@@ -3973,6 +4350,7 @@
     // Hang fix: app khulte hi bank/review/videos sab nahi bante —
     // sirf Dashboard. Baqi screens khulne par banti hain.
     syncAllControls();
+    updateSetsBadge();
     watchMultiTab();
     watchUnlock();
     showView('dashboard');

@@ -1281,6 +1281,21 @@
     return workerCall('/settings');
   }
 
+  /* ---------- Video Sets (Worker /sets, owner 2026-12-24) ----------
+     Owner ke banaye hue sawal sets Cloudflare KV mein save hote
+     hain (login token lazmi), taake video baad mein kisi bhi
+     device se ban sakay. Local copy sirf cache hai. */
+  // -> { sets, updatedAt, exists }
+  function loadSets() {
+    return workerCall('/sets');
+  }
+  function saveSets(sets, confirmEmpty) {
+    return workerCall('/sets', {
+      method: 'POST',
+      body: { sets: Array.isArray(sets) ? sets : [], confirmEmpty: Boolean(confirmEmpty) }
+    });
+  }
+
   // Decode a WAV blob to an AudioBuffer for mixing into the render.
   function decodeWav(blob, audioCtx) {
     return blob.arrayBuffer().then(function (buf) { return audioCtx.decodeAudioData(buf); });
@@ -1339,6 +1354,8 @@
     checkQuestion: checkQuestion,
     saveSettings: saveSettings,
     loadSettings: loadSettings,
+    loadSets: loadSets,
+    saveSets: saveSets,
     lastBatchReport: function () { return lastBatchReport; }
   };
 })();
