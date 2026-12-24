@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="light" />
 <title>One Studio Web — Money Quiz Studio</title>
-<link rel="stylesheet" href="css/style.css?v=voicesync-20261224" />
+<link rel="stylesheet" href="css/style.css?v=elevenlabs-20261224" />
 </head>
 <body class="locked">
 <div class="lock-screen" id="lockScreen" role="dialog" aria-modal="true" aria-labelledby="lockTitle">
@@ -161,7 +161,26 @@
           <div class="card drop-card">
             <button class="drop-head" type="button" data-drop="voice" aria-expanded="false" aria-controls="dropVoiceBody"><span class="drop-title">3 · Voice</span><span class="drop-sum" id="dropSumVoice"></span><span class="drop-chev" aria-hidden="true">▾</span></button>
             <div class="drop-body" id="dropVoiceBody" hidden>
-            <div class="field"><p class="label">Questions per request</p>
+            <div class="field"><p class="label">Awaz (voice provider)</p>
+              <div class="seg" id="voiceProviderSeg" role="group" aria-label="Voice provider">
+                <button type="button" data-provider="gemini" class="active gold-on">Gemini</button>
+                <button type="button" data-provider="elevenlabs">ElevenLabs</button>
+              </div>
+              <p class="hint" id="voiceProviderHint">Gemini awaz maujooda tareeqay se banti hai. ElevenLabs chunein to key Settings ke ElevenLabs box mein lagani hogi.</p>
+            </div>
+            <div id="elevenVoiceBox" hidden>
+              <div class="two">
+                <div class="field"><label class="label" for="elevenModelSelect">ElevenLabs model</label><select id="elevenModelSelect"></select></div>
+                <div class="field"><label class="label" for="elevenVoiceSelect">ElevenLabs voice</label><select id="elevenVoiceSelect"></select></div>
+              </div>
+              <div class="make-row">
+                <button class="btn small" type="button" id="elevenVoicesBtn">Voice list lao</button>
+                <button class="btn small" type="button" data-nav="settings">Settings mein key lagao</button>
+              </div>
+              <p class="hint" id="elevenVoiceStatus" aria-live="polite">Urdu sirf Eleven v3/v4 par hai. Har segment (sawal, options, jawab) ki awaz alag banti hai — charon options timer se pehle khatam honge.</p>
+              <div class="batch-box" id="elevenCharsBox"></div>
+            </div>
+            <div class="field" id="qprField"><p class="label">Questions per request</p>
               <div class="seg" id="qprSeg" role="group" aria-label="Questions per request">
                 <button type="button" data-qpr="1">1</button>
                 <button type="button" data-qpr="2">2</button>
@@ -632,9 +651,19 @@
         </div>
         <div class="voice-check-result" id="keyBoxesResult" aria-live="polite"></div>
       </div>
+      <div class="card" style="margin-top:16px">
+        <h2>ElevenLabs key</h2>
+        <p class="hint">ElevenLabs ki API key yahan <strong>Add key / Edit</strong> daba kar paste karein, <strong>Test key</strong> se jaanch lein, phir <strong>Save</strong> dabayen —
+          key Cloudflare par encrypted save ho jati hai (voice password lazmi hai), page/browser/GitHub mein nahi rehti, sirf aakhri 4 huroof dikhte hain.
+          Urdu awaz sirf <strong>Eleven v3/v4</strong> model par hai. <strong>Free plan: 10,000 credits/month</strong> (taqreeban 10,000 characters) —
+          <strong>free plan par commercial istemal ki ijazat nahi</strong>, YouTube par lagane ke liye paid plan chahiye hoga.
+          Awaz New Video ke Voice hisse mein ElevenLabs chun kar banti hai; characters ka hisab wahin dikhta hai.</p>
+        <div id="elevenKeyBox"></div>
+        <div class="voice-check-result" id="elevenKeyResult" aria-live="polite"></div>
+      </div>
     </section>
 
-    <footer class="foot">One Studio Web · Money Quiz Studio · version voicesync-20261224 · English UI (Urdu quiz labels kept where the bank has them)</footer>
+    <footer class="foot">One Studio Web · Money Quiz Studio · version elevenlabs-20261224 · English UI (Urdu quiz labels kept where the bank has them)</footer>
   </main>
 </div>
 
@@ -661,11 +690,11 @@
     <div class="sheet-grid" id="subjectSheetGrid"></div>
   </div>
 <script src="js/narration.js?v=hangfix-20261224"></script>
-<script src="js/gemini.js?v=voicesync-20261224"></script>
+<script src="js/gemini.js?v=elevenlabs-20261224"></script>
 <script src="js/bank.js?v=chem9-66-20261224"></script>
 <script src="js/finance.js?v=hangfix-20261224"></script>
-<script src="js/render.js?v=voicesync-20261224"></script>
-<script src="js/app.js?v=voicesync-20261224"></script>
+<script src="js/render.js?v=elevenlabs-20261224"></script>
+<script src="js/app.js?v=elevenlabs-20261224"></script>
 <script src="js/lock.js?v=hangfix-20261224"></script>
 </body>
 </html>

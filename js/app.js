@@ -26,6 +26,10 @@
     speakOptions: true,
     thinkTime: 5,
     questionsPerRequest: 5,
+    voiceProvider: 'gemini', // 'gemini' | 'elevenlabs'
+    elevenModel: 'eleven_v4',
+    elevenVoiceId: '',
+    elevenVoiceName: '',
     pickMode: 'auto',
     aspect: '9:16',
     includeDraft: false,
@@ -554,6 +558,17 @@
     var qpr = normalizeQuestionsPerRequest(per == null ? ui.questionsPerRequest : per);
     return Math.max(1, Math.ceil((Number(count) || 0) / qpr));
   }
+  // ElevenLabs characters ka andaza: intro + har sawal ke segments
+  // (sawal/options/jawab) + outro, asal narration text se.
+  function elevenCharsFor(questions) {
+    if (!questions || !questions.length) return 0;
+    var topic = videoTopicFor(questions);
+    var total = introText(questions, topic).length + outroText(questions, topic).length;
+    questions.forEach(function (q, qi) {
+      questionParts(questions, qi).forEach(function (part) { total += part.text.length; });
+    });
+    return total;
+  }
 
   /* ---------- Gemini key boxes: Urdu / English / topics ----------
      Owner order 2026-12-24: separate key per language and per topic.
@@ -795,6 +810,273 @@
     });
   }
 
+  /* ---------- ElevenLabs key box + voice list ---------- */
+  var elevenKeyState = { saved: false, hint: '' };
+  var elevenEditing = false;
+  var elevenVoices = [];
+
+  function elevenKeyResult(text) {
+    var out = $('elevenKeyResult');
+    if (out) out.textContent = text || '';
+  }
+  function renderElevenKeyBox() {
+    var wrap = $('elevenKeyBox');
+    if (!wrap) return;
+    wrap.innerHTML = '';
+    var card = document.createElement('div');
+    card.className = 'key-box';
+    var head = document.createElement('div');
+    head.className = 'key-box-head';
+    var name = document.createElement('span');
+    name.className = 'key-box-name';
+    name.textContent = 'ElevenLabs API key';
+    var status = document.createElement('span');
+    status.className = 'key-box-status' + (elevenKeyState.saved ? ' saved' : '');
+    status.textContent = !Gemini.hasAuth()
+      ? 'Unlock first (refresh karke password likhein)'
+      : (elevenKeyState.saved ? 'Saved on Cloudflare ••••' + elevenKeyState.hint : 'Not saved');
+    head.appendChild(name);
+    head.appendChild(status);
+    card.appendChild(head);
+
+    function deleteButton() {
+      var delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'btn danger';
+      delBtn.textContent = 'Delete';
+      delBtn.addEventListener('click', function () {
+        if (!Gemini.hasAuth()) { elevenKeyResult('Pehle unlock karen, phir Delete karen.'); return; }
+        if (!window.confirm('ElevenLabs key Cloudflare se delete kar dein?')) return;
+        delBtn.disabled = true;
+        Gemini.deleteElevenKey().then(function () {
+          elevenKeyState = { saved: false, hint: '' };
+          elevenEditing = false;
+          elevenVoices = [];
+          elevenKeyResult('ElevenLabs key delete ho gayi.');
+          renderElevenKeyBox(); syncElevenVoiceSelect();
+        }).catch(function (err) {
+          elevenKeyResult('Key delete nahi hui: ' + err.message);
+        }).then(function () { delBtn.disabled = false; });
+      });
+      return delBtn;
+    }
+
+    if (!elevenEditing) {
+      var row = document.createElement('div');
+      row.className = 'key-box-row';
+      var editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = elevenKeyState.saved ? 'btn primary' : 'btn navy';
+      editBtn.textContent = elevenKeyState.saved ? '✎ Edit' : 'Add key';
+      editBtn.addEventListener('click', function () {
+        if (!Gemini.hasAuth()) {
+          elevenKeyResult('Pehle unlock karen (page refresh karke password likhen), phir key lagayen.');
+          return;
+        }
+        elevenEditing = true;
+        renderElevenKeyBox();
+        var inp = wrap.querySelector('.key-edit-input');
+        if (inp) inp.focus();
+      });
+      row.appendChild(editBtn);
+      if (elevenKeyState.saved) row.appendChild(deleteButton());
+      card.appendChild(row);
+      wrap.appendChild(card);
+      return;
+    }
+
+    var note = document.createElement('p');
+    note.className = 'key-edit-note';
+    note.textContent = elevenKeyState.saved
+      ? 'Purani key (••••' + elevenKeyState.hint + ') dikhai nahi ja sakti — woh Cloudflare par encrypted save hai. Neeche nayi key likhein, woh purani ki jagah save ho jayegi.'
+      : 'Key Cloudflare par encrypted save hogi. Voice password lazmi hai — usi se key khulti hai.';
+    card.appendChild(note);
+    var editRow = document.createElement('div');
+    editRow.className = 'key-box-row';
+    var input = document.createElement('input');
+    input.className = 'key-edit-input';
+    input.type = 'password';
+    input.autocomplete = 'off';
+    input.placeholder = 'ElevenLabs API key yahan paste karein';
+    input.setAttribute('aria-label', 'ElevenLabs API key');
+    var eyeBtn = document.createElement('button');
+    eyeBtn.type = 'button';
+    eyeBtn.className = 'btn key-eye';
+    eyeBtn.textContent = '👁';
+    eyeBtn.setAttribute('aria-label', 'Key dikhao ya chhupao');
+    eyeBtn.addEventListener('click', function () {
+      input.type = input.type === 'password' ? 'text' : 'password';
+      eyeBtn.textContent = input.type === 'password' ? '👁' : '🙈';
+    });
+    editRow.appendChild(input);
+    editRow.appendChild(eyeBtn);
+    card.appendChild(editRow);
+
+    var btnRow = document.createElement('div');
+    btnRow.className = 'key-box-row';
+    btnRow.style.marginTop = '8px';
+    function keyProblem() {
+      if (!Gemini.hasAuth()) return 'Pehle unlock karen (page refresh karke password likhen).';
+      if (input.value.trim().length < 16) return 'Poori ElevenLabs key paste karein.';
+      return '';
+    }
+    var testBtn = document.createElement('button');
+    testBtn.type = 'button';
+    testBtn.className = 'btn';
+    testBtn.textContent = 'Test key';
+    testBtn.addEventListener('click', function () {
+      var problem = keyProblem();
+      if (problem) { elevenKeyResult(problem); return; }
+      testBtn.disabled = true;
+      elevenKeyResult('ElevenLabs key test ho rahi hai…');
+      Gemini.testElevenKey(input.value.trim()).then(function (r) {
+        var sub = r.subscription;
+        elevenKeyResult('✓ Key theek hai — ' + (r.voices || 0) + ' voices milin' +
+          (sub && sub.characterLimit
+            ? ', plan ' + (sub.tier || '') + ', credits ' +
+              sub.characterCount.toLocaleString() + '/' + sub.characterLimit.toLocaleString() + ' istemal hue'
+            : '') + '. Ab Save dabayein.');
+      }).catch(function (err) {
+        elevenKeyResult('✗ Key test fail: ' + err.message);
+      }).then(function () { testBtn.disabled = false; });
+    });
+    var saveBtn = document.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.className = 'btn primary';
+    saveBtn.textContent = elevenKeyState.saved ? 'Save new key' : 'Save key';
+    saveBtn.addEventListener('click', function () {
+      var problem = keyProblem();
+      if (problem) { elevenKeyResult(problem); return; }
+      var key = input.value.trim();
+      saveBtn.disabled = true;
+      elevenKeyResult('Key Cloudflare par save ho rahi hai…');
+      Gemini.saveElevenKey(key).then(function (r) {
+        elevenKeyState = { saved: true, hint: r.hint || key.slice(-4) };
+        elevenEditing = false;
+        elevenKeyResult('ElevenLabs key save ho gayi (••••' + elevenKeyState.hint +
+          '). Ab New Video ke Voice hisse mein ElevenLabs chun kar voice list lao dabayein.');
+        renderElevenKeyBox();
+        loadElevenVoices();
+      }).catch(function (err) {
+        elevenKeyResult('Key save nahi hui: ' + err.message);
+      }).then(function () { saveBtn.disabled = false; });
+    });
+    var cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'btn';
+    cancelBtn.textContent = 'Cancel';
+    cancelBtn.addEventListener('click', function () {
+      elevenEditing = false;
+      renderElevenKeyBox();
+    });
+    btnRow.appendChild(testBtn);
+    btnRow.appendChild(saveBtn);
+    btnRow.appendChild(cancelBtn);
+    if (elevenKeyState.saved) btnRow.appendChild(deleteButton());
+    card.appendChild(btnRow);
+    wrap.appendChild(card);
+  }
+
+  function refreshElevenKeyBox() {
+    renderElevenKeyBox();
+    if (!Gemini.hasAuth()) return;
+    Gemini.elevenKeyStatus().then(function (r) {
+      elevenKeyState = { saved: Boolean(r.saved), hint: r.hint || '' };
+      renderElevenKeyBox();
+      if (elevenKeyState.saved && ui.voiceProvider === 'elevenlabs' && !elevenVoices.length) {
+        loadElevenVoices();
+      }
+    }).catch(function (err) {
+      elevenKeyResult('ElevenLabs key check nahi hui: ' + err.message);
+    });
+  }
+
+  function syncElevenVoiceSelect() {
+    var sel = $('elevenVoiceSelect');
+    if (!sel) return;
+    sel.innerHTML = '';
+    if (!elevenVoices.length) {
+      var o = document.createElement('option');
+      o.value = ui.elevenVoiceId || '';
+      o.textContent = ui.elevenVoiceName
+        ? ui.elevenVoiceName + ' (saved)'
+        : 'Pehle key lagao, phir Voice list lao';
+      sel.appendChild(o);
+      sel.value = o.value;
+      return;
+    }
+    elevenVoices.forEach(function (v) {
+      var o = document.createElement('option');
+      o.value = v.voiceId;
+      var urdu = /urdu|^ur$/i.test(v.language || '') ||
+        (v.languages || []).some(function (l) { return /^ur/i.test(l); });
+      o.textContent = v.name +
+        (urdu ? ' · Urdu' : '') +
+        (v.gender ? ' · ' + v.gender : '') +
+        (v.category && v.category !== 'premade' ? ' · ' + v.category + ' (free plan par API se shayad na chale)' : '');
+      sel.appendChild(o);
+    });
+    var known = elevenVoices.some(function (v) { return v.voiceId === ui.elevenVoiceId; });
+    if (!known) {
+      // Urdu wali pehli voice default; na ho to pehli premade.
+      var pick = elevenVoices[0];
+      ui.elevenVoiceId = pick.voiceId;
+      ui.elevenVoiceName = pick.name;
+      saveUI();
+    }
+    sel.value = ui.elevenVoiceId;
+  }
+
+  function loadElevenVoices() {
+    var status = $('elevenVoiceStatus');
+    if (!Gemini.hasAuth()) {
+      if (status) status.textContent = 'Unlock nahi hai — page refresh karke password likhein.';
+      return Promise.resolve();
+    }
+    if (status) status.textContent = 'ElevenLabs voice list aa rahi hai…';
+    return Gemini.listElevenVoices().then(function (r) {
+      elevenVoices = r.voices || [];
+      syncElevenVoiceSelect();
+      if (status) {
+        status.textContent = elevenVoices.length + ' voices milin. Urdu sirf Eleven v3/v4 par hai; ' +
+          'har segment ki awaz alag banti hai — charon options timer se pehle khatam honge.';
+      }
+      updateQuestionsRow();
+    }).catch(function (err) {
+      if (status) status.textContent = 'Voice list nahi aayi: ' + err.message;
+    });
+  }
+
+  function syncVoiceProvider() {
+    document.querySelectorAll('#voiceProviderSeg button').forEach(function (b) {
+      var on = b.getAttribute('data-provider') === ui.voiceProvider;
+      b.classList.toggle('active', on);
+      b.classList.toggle('gold-on', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+    var el = ui.voiceProvider === 'elevenlabs';
+    if ($('elevenVoiceBox')) $('elevenVoiceBox').hidden = !el;
+    if ($('qprField')) $('qprField').hidden = el;
+    if ($('batchBox')) $('batchBox').hidden = el;
+    if ($('voiceBadge')) {
+      $('voiceBadge').textContent = el
+        ? 'Voice: ElevenLabs'
+        : 'Voice: ' + ui.questionsPerRequest + ' sawal = 1 request' +
+          (ui.questionsPerRequest === 10 ? ' (try)' : '');
+    }
+    var ms = $('elevenModelSelect');
+    if (ms && !ms.options.length) {
+      Gemini.ELEVEN_MODELS.forEach(function (m) {
+        var o = document.createElement('option');
+        o.value = m.id; o.textContent = m.name;
+        ms.appendChild(o);
+      });
+    }
+    if (ms) ms.value = ui.elevenModel;
+    syncElevenVoiceSelect();
+    syncDropSummaries();
+  }
+
   // Which key box a video uses: topic box, else language box.
   function voiceSlotFor(topic, questions) {
     var text = (questions || []).map(function (q) {
@@ -810,6 +1092,10 @@
     ui.thinkTime = normalizeThinkTime(ui.thinkTime);
     ui.questionsPerRequest = normalizeQuestionsPerRequest(ui.questionsPerRequest);
     ui.format = ui.format === 'classic' ? 'classic' : 'fast';
+    ui.voiceProvider = ui.voiceProvider === 'elevenlabs' ? 'elevenlabs' : 'gemini';
+    ui.elevenModel = ui.elevenModel === 'eleven_v3' ? 'eleven_v3' : 'eleven_v4';
+    ui.elevenVoiceId = String(ui.elevenVoiceId || '');
+    ui.elevenVoiceName = String(ui.elevenVoiceName || '');
     ui.aspect = ui.aspect === '16:9' ? '16:9' : '9:16';
     ui.finAspect = ui.finAspect === '16:9' ? '16:9' : '9:16';
     ui.finFormat = ui.finFormat === 'classic' ? 'classic' : 'fast';
@@ -1037,7 +1323,7 @@
         cloudLoadedForUnlock = true;
         loadCloudSettings();
         refreshSetsFromCloud();
-        refreshKeyBoxes();
+        refreshKeyBoxes(); refreshElevenKeyBox();
         updateBackupKeyUI();
       }
     }
@@ -1334,7 +1620,9 @@
     if (q) q.textContent = pickedCount + ' sawal · ' +
       (ui.pickMode === 'manual' ? 'Manual' : ui.pickMode === 'shuffle' ? 'Shuffle' : 'Auto');
     if (t) t.textContent = ui.thinkTime + ' sec';
-    if (v) v.textContent = ui.questionsPerRequest + ' / request';
+    if (v) v.textContent = ui.voiceProvider === 'elevenlabs'
+      ? 'ElevenLabs' + (ui.elevenVoiceName ? ' · ' + ui.elevenVoiceName : '')
+      : ui.questionsPerRequest + ' / request';
   }
 
   function updateQuestionsRow() {
@@ -1357,6 +1645,14 @@
         (ui.questionsPerRequest === 10
           ? '; 10 try fail/lamba ho to 5+5 fallback, requests zyada lag sakti hain'
           : '; boht lambay sawal par request zyada lag sakti hai') + ')';
+    }
+    var elBox = $('elevenCharsBox');
+    if (elBox) {
+      var chars = elevenCharsFor(picked);
+      elBox.innerHTML = 'ElevenLabs hisab: <b>' + picked.length + ' sawal = takreeban ' +
+        chars.toLocaleString() + ' characters</b> (intro/outro shamil, har segment alag request). ' +
+        'Free plan 10,000 credits/month hai — is video par taqreeban ' +
+        Math.round(chars / 100) + '% free credits lageinge. Bani hui awaz cache se aati hai, dobara credits nahi lagte.';
     }
     renderLivePreview();
   }
@@ -1875,6 +2171,10 @@
       tagline: ui.tagline || '',
       thinkTime: ui.thinkTime,
       questionsPerRequest: ui.questionsPerRequest,
+      voiceProvider: ui.voiceProvider,
+      elevenModel: ui.elevenModel,
+      elevenVoiceId: ui.elevenVoiceId,
+      elevenVoiceName: ui.elevenVoiceName,
       aspect: ui.aspect,
       format: ui.format,
       template: ui.template,
@@ -1970,8 +2270,12 @@
       var meta = set.meta || {};
       var missing = set.keys.filter(function (k) { return !bankKeys[k]; }).length;
       var bits = [set.keys.length + ' sawal',
-        voiceRequestsFor(set.keys.length, meta.questionsPerRequest) + ' requests',
-        normalizeQuestionsPerRequest(meta.questionsPerRequest) + ' sawal/request'];
+        meta.voiceProvider === 'elevenlabs'
+          ? 'ElevenLabs' + (meta.elevenVoiceName ? ' · ' + meta.elevenVoiceName : '')
+          : voiceRequestsFor(set.keys.length, meta.questionsPerRequest) + ' requests',
+        meta.voiceProvider === 'elevenlabs'
+          ? (meta.elevenModel || 'eleven_v4')
+          : normalizeQuestionsPerRequest(meta.questionsPerRequest) + ' sawal/request'];
       if (meta.classLevel) bits.push('Class ' + meta.classLevel);
       if (meta.subject) bits.push(meta.subject);
       else if (meta.topic) bits.push(meta.topic);
@@ -2032,6 +2336,12 @@
     if (meta.questionsPerRequest) {
       ui.questionsPerRequest = normalizeQuestionsPerRequest(meta.questionsPerRequest);
     }
+    if (meta.voiceProvider === 'elevenlabs' || meta.voiceProvider === 'gemini') {
+      ui.voiceProvider = meta.voiceProvider;
+    }
+    if (meta.elevenModel) ui.elevenModel = meta.elevenModel;
+    if (meta.elevenVoiceId) ui.elevenVoiceId = meta.elevenVoiceId;
+    if (meta.elevenVoiceName) ui.elevenVoiceName = meta.elevenVoiceName;
     if (meta.aspect === '9:16' || meta.aspect === '16:9') ui.aspect = meta.aspect;
     if (meta.format) ui.format = meta.format;
     if (meta.template) ui.template = meta.template;
@@ -2403,7 +2713,11 @@
       '<div class="stat"><div class="k">Question Bank</div><div class="v">' + Bank.count + '</div><div class="d">' + idx.topicNames.length + ' topics</div></div>' +
       '<div class="stat"><div class="k">Verified</div><div class="v">' + verified + '</div><div class="d">' + queue + ' review mein</div></div>' +
       '<div class="stat"><div class="k">Videos bani</div><div class="v">' + videos.length + '</div><div class="d">is browser mein</div></div>' +
-      '<div class="stat"><div class="k">Agli video</div><div class="v">' + picked + ' <small>sawal</small></div><div class="d">' + voiceRequestsFor(picked) + ' Gemini requests · think ' + ui.thinkTime + 's</div></div>';
+      '<div class="stat"><div class="k">Agli video</div><div class="v">' + picked + ' <small>sawal</small></div><div class="d">' +
+        (ui.voiceProvider === 'elevenlabs'
+          ? 'ElevenLabs · ' + elevenCharsFor(pickedQuestions()).toLocaleString() + ' characters'
+          : voiceRequestsFor(picked) + ' Gemini requests') +
+        ' · think ' + ui.thinkTime + 's</div></div>';
     var quick = $('quickTopics');
     quick.innerHTML = '';
     ['Real Estate', 'Insurance', 'Personal Finance'].concat(idx.topicNames).filter(function (t, i, a) {
@@ -2561,6 +2875,7 @@
     if ($('thinkTime')) $('thinkTime').value = ui.thinkTime;
   }
   function syncQprSegs() {
+    syncVoiceProvider();
     document.querySelectorAll('#qprSeg button, #qprSeg2 button').forEach(function (b) {
       var on = parseInt(b.getAttribute('data-qpr'), 10) === ui.questionsPerRequest;
       b.classList.toggle('active', on);
@@ -2963,7 +3278,73 @@
     return segments;
   }
 
+  // ElevenLabs: har segment alag request, tartib sawal -> options
+  // -> timer -> jawab render timeline se pakki rehti hai (options
+  // clip khatam honay par hi timer shuru hota hai). Fail par asal
+  // error, khamosh hisse silentSegments mein — caller video rok
+  // deta hai. Gemini par chup chaap switch kabhi nahi.
+  function makeAudioEleven(questions, topic, audioCtx, onStep) {
+    var perQuestion = questions.map(function () {
+      return { question: null, options: null, answer: null };
+    });
+    var intro = null;
+    var outro = null;
+    var requestCount = 0;
+    var characters = 0;
+    var voiceErrors = [];
+    var silentSegments = [];
+    if (!ui.elevenVoiceId) {
+      return Promise.reject(new Error(
+        'ElevenLabs voice nahi chuni — New Video ke Voice hisse mein Voice list lao daba kar voice select karein.'));
+    }
+    var groups = [];
+    for (var start = 0; start < questions.length; start += 5) {
+      var end = Math.min(start + 5, questions.length);
+      groups.push({ start: start, end: end, segments: batchSegments(questions, topic, start, end) });
+    }
+    var chain = Promise.resolve();
+    groups.forEach(function (group) {
+      chain = chain.then(function () {
+        if (currentCancelFlag && currentCancelFlag.cancelled) {
+          throw new Error('Render cancel ho gaya — voice requests rok di gayin.');
+        }
+        if (onStep) onStep(group.start, questions.length,
+          'ElevenLabs awaz ban rahi hai, sawal ' + (group.start + 1) + '–' + group.end +
+          ' of ' + questions.length + '…');
+        return Gemini.synthesizeElevenSegments(
+          group.segments.map(function (seg) { return seg.text; }), audioCtx,
+          { voiceId: ui.elevenVoiceId, modelId: ui.elevenModel })
+          .then(function (clips) {
+            requestCount += clips.requestCount || 0;
+            characters += clips.characters || 0;
+            (clips.errors || []).forEach(function (e) { voiceErrors.push(e); });
+            (clips.silentSegments || []).forEach(function (segIdx) {
+              var seg = group.segments[segIdx];
+              silentSegments.push(seg ? (seg.kind + ' Q' + (seg.qi + 1)) : segIdx);
+            });
+            clips.forEach(function (clip, i) {
+              var seg = group.segments[i];
+              if (!seg) return;
+              if (seg.kind === 'intro') intro = clip;
+              else if (seg.kind === 'outro') outro = clip;
+              else perQuestion[seg.qi][seg.kind] = clip;
+            });
+          });
+      });
+    });
+    return chain.then(function () {
+      return {
+        intro: intro, outro: outro, perQuestion: perQuestion,
+        requestCount: requestCount, characters: characters,
+        errors: voiceErrors, silentSegments: silentSegments
+      };
+    });
+  }
+
   function makeAudio(questions, topic, audioCtx, onStep) {
+    if (ui.voiceProvider === 'elevenlabs') {
+      return makeAudioEleven(questions, topic, audioCtx, onStep);
+    }
     var perQuestion = questions.map(function () {
       return { question: null, options: null, answer: null };
     });
@@ -3117,7 +3498,7 @@
     });
   }
 
-  function showResult(result, questions, voiceRequests, snapshot) {
+  function showResult(result, questions, voiceRequests, snapshot, voiceCharacters) {
     // Defensive guard (render.js already rejects empty blobs): never show
     // a player + download button for a 0-byte file.
     if (!result.blob || !result.blob.size) {
@@ -3133,9 +3514,12 @@
     dl.download = 'one-studio-video-' + questions.length + 'q.' + (result.format || 'webm');
     dl.hidden = false;
     var mb = (result.blob.size / 1048576).toFixed(2);
-    var voiceNote = Gemini.hasVoice()
-      ? 'voice: Gemini TTS (' + (voiceRequests || 0) + ' request' + (voiceRequests === 1 ? '' : 's') + ', up to ' + ui.questionsPerRequest + ' questions per request)'
-      : 'voice: silent (no password set)';
+    var voiceNote = ui.voiceProvider === 'elevenlabs'
+      ? 'voice: ElevenLabs ' + ui.elevenModel + ' · ' + (ui.elevenVoiceName || ui.elevenVoiceId) +
+        ' (' + (voiceRequests || 0) + ' requests, ' + (voiceCharacters || 0).toLocaleString() + ' characters lage)'
+      : Gemini.hasVoice()
+        ? 'voice: Gemini TTS (' + (voiceRequests || 0) + ' request' + (voiceRequests === 1 ? '' : 's') + ', up to ' + ui.questionsPerRequest + ' questions per request)'
+        : 'voice: silent (no password set)';
     var diagLine = 'Recorder: ' + (result.recorderMimeType || result.mimeType) +
       ' · ' + (result.chunks || 0) + ' chunks' +
       (result.bytesPerSecond ? ' · ' + (result.bytesPerSecond / 1024).toFixed(0) + ' KB/s' : '') +
@@ -3164,6 +3548,8 @@
       design: JSON.parse(JSON.stringify(ui.design)),
       format: ui.format, aspect: ui.aspect, thinkTime: ui.thinkTime,
       questionsPerRequest: ui.questionsPerRequest,
+      voiceProvider: ui.voiceProvider, elevenModel: ui.elevenModel,
+      elevenVoiceId: ui.elevenVoiceId, elevenVoiceName: ui.elevenVoiceName,
       pickMode: ui.pickMode, includeDraft: ui.includeDraft, alpMode: ui.alpMode,
       classLevel: resultMeta.classLevel, subject: resultMeta.subject, chapter: resultMeta.chapter,
       channelName: channelForContent(questions, resultTopic), tagline: ui.tagline, lang: ui.lang,
@@ -3209,6 +3595,7 @@
     var outroAudio = null;
     var voiceFailed = 0;
     var voiceRequests = 0;
+    var voiceCharacters = 0;
     var silentSegments = [];
     var voiceErrors = [];
     var topic = videoTopicFor(questions);
@@ -3219,7 +3606,7 @@
     saveUI();
     setProgress(0, label + ' — preparing…');
     var prep = Promise.resolve();
-    if (Gemini.hasVoice()) {
+    if (Gemini.hasVoice() || ui.voiceProvider === 'elevenlabs') {
       audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       prep = makeAudio(questions, topic, audioCtx, function (qi, total, msg) {
         setProgress((qi / total) * 0.3, msg);
@@ -3228,6 +3615,7 @@
         introAudio = a.intro;
         outroAudio = a.outro;
         voiceRequests = a.requestCount || 0;
+        voiceCharacters = a.characters || 0;
         silentSegments = a.silentSegments || [];
         voiceErrors = a.errors || [];
         voiceFailed = a.perQuestion.filter(function (x) {
@@ -3242,7 +3630,8 @@
       // jo hisa na bane, yahin ruk kar asal error dikhta hai.
       // Jo awaz ban chuki hai woh cache mein hai — dobara Make
       // Video par sirf khamosh hisse baneinge, quota zaya nahi.
-      if (Gemini.hasVoice() && (silentSegments.length || voiceFailed)) {
+      if ((Gemini.hasVoice() || ui.voiceProvider === 'elevenlabs') &&
+          (silentSegments.length || voiceFailed)) {
         var firstErr = voiceErrors.length
           ? String(voiceErrors[0].message || voiceErrors[0])
           : 'awaz ke kuch hisse nahi bane';
@@ -3278,7 +3667,7 @@
         showResult(result || {}, questions, voiceRequests);
         return result;
       }
-      showResult(result, questions, voiceRequests);
+      showResult(result, questions, voiceRequests, null, voiceCharacters);
       var voiceOk = !Gemini.hasVoice() || (!voiceFailed && !silentSegments.length);
       var marked = voiceOk && Bank.markUsed ? Bank.markUsed(questions) : 0;
       if (!voiceOk) toast('Voice adhoori hai — sawal Used mark NAHI hue, dobara video bana sakte hain.');
@@ -3749,13 +4138,13 @@
       if (pwNow) {
         Gemini.loginWithPassword(pwNow).then(function () {
           $('voicePassword').value = '';
-          refreshKeyBoxes(); loadCloudSettings(); Bank.syncFromCloud();
+          refreshKeyBoxes(); refreshElevenKeyBox(); loadCloudSettings(); Bank.syncFromCloud();
         }).catch(function (err) { toast('Password nahi laga: ' + err.message); });
       }
       Gemini.setKey($('geminiKey').value.trim());
       Gemini.setVoice($('voiceSelect').value);
       Gemini.setModel($('modelSelect').value);
-      refreshKeyBoxes();
+      refreshKeyBoxes(); refreshElevenKeyBox();
       updateBackupKeyUI();
       scheduleCloudSync();
       Bank.syncFromCloud(); // password lagte hi bank Cloudflare se aata hai
@@ -4304,9 +4693,63 @@
       saveUI(); syncThinkSegs(); updateQuestionsRow();
     });
 
+    document.querySelectorAll('#voiceProviderSeg button').forEach(function (b) {
+      b.addEventListener('click', function () {
+        ui.voiceProvider = b.getAttribute('data-provider') === 'elevenlabs'
+          ? 'elevenlabs' : 'gemini';
+        saveUI(); syncVoiceProvider(); updateQuestionsRow();
+        if (ui.voiceProvider === 'elevenlabs') {
+          refreshElevenKeyBox();
+          if (!elevenVoices.length) loadElevenVoices();
+          toast('Awaz: ElevenLabs — key Settings ke ElevenLabs box mein lagayein, phir voice chunein.');
+        } else {
+          toast('Awaz: Gemini.');
+        }
+      });
+    });
+    if ($('elevenModelSelect')) $('elevenModelSelect').addEventListener('change', function () {
+      ui.elevenModel = $('elevenModelSelect').value;
+      saveUI();
+    });
+    if ($('elevenVoiceSelect')) $('elevenVoiceSelect').addEventListener('change', function () {
+      ui.elevenVoiceId = $('elevenVoiceSelect').value;
+      var found = elevenVoices.filter(function (v) {
+        return v.voiceId === ui.elevenVoiceId;
+      })[0];
+      ui.elevenVoiceName = found ? found.name : ui.elevenVoiceName;
+      saveUI(); syncDropSummaries();
+    });
+    if ($('elevenVoicesBtn')) $('elevenVoicesBtn').addEventListener('click', function () {
+      loadElevenVoices();
+    });
+
     $('voiceCheckBtn').addEventListener('click', function () {
       var out = $('voiceCheckResult');
       if (!Gemini.hasVoice()) { out.textContent = 'Unlock nahi hai — page refresh karke password likhein, phir voice check hoga.'; return; }
+      if (ui.voiceProvider === 'elevenlabs') {
+        if (!ui.elevenVoiceId) {
+          out.textContent = 'Pehle ElevenLabs voice chunein — Voice list lao dabayein.';
+          return;
+        }
+        out.textContent = 'ElevenLabs voice check ho raha hai (chand characters lageinge)…';
+        var ctx = new (window.AudioContext || window.webkitAudioContext)();
+        Gemini.synthesizeElevenSegments(
+          ['Sawal 1. Sodium ki alamat kya hai? A, Na. B, So. Sahi jawab A hai: Na.'],
+          ctx, { voiceId: ui.elevenVoiceId, modelId: ui.elevenModel })
+          .then(function (clips) {
+            if (clips.errors && clips.errors.length) throw clips.errors[0];
+            var src = ctx.createBufferSource();
+            src.buffer = clips[0];
+            src.connect(ctx.destination);
+            src.start();
+            out.textContent = 'ElevenLabs voice OK — sample chal raha hai (' +
+              clips.characters + ' characters lage).';
+          })
+          .catch(function (err) {
+            out.textContent = 'ElevenLabs voice check fail: ' + err.message;
+          });
+        return;
+      }
       out.textContent = 'Checking voice…';
       Gemini.synthesize('Question 1. What is the chemical symbol of sodium? A Na. B So. The correct answer is A: Na.')
         .then(function (blob) {
@@ -4419,7 +4862,7 @@
         $('voicePassword').value = '';
         $('voicePassword').placeholder = 'Password yaad hai is browser par — dobara likhne ki zaroorat nahi';
         toast('Password lag gaya — is browser par ab dobara nahi mangegi.');
-        refreshKeyBoxes();
+        refreshKeyBoxes(); refreshElevenKeyBox();
         loadCloudSettings();
         Bank.syncFromCloud();
       }).catch(function (err) {
@@ -4479,7 +4922,8 @@
       updateBackupKeyUI();
       toast('Backup key remove ho gayi.');
     });
-    refreshKeyBoxes();
+    refreshKeyBoxes(); refreshElevenKeyBox();
+    syncVoiceProvider();
     $('addTopicKeyBtn').addEventListener('click', function () {
       var name = $('newTopicKeyName').value.trim();
       var slot = Gemini.slugifySlot(name);

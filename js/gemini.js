@@ -235,6 +235,62 @@
     return workerCall('/keys?slot=' + encodeURIComponent(slugifySlot(slot)), { method: 'DELETE' });
   }
 
+  /* ---------- ElevenLabs awaz (owner order 2026-12-24) ----------
+     Key Settings ke alag box se Cloudflare Worker par encrypted
+     save hoti hai, browser mein kabhi nahi rehti. Awaz Worker ke
+     zariye banti hai, har segment (sawal/options/jawab) alag
+     request — timing saaf, charon options timer se pehle khatam.
+     Urdu sirf Eleven v3/v4 par hai. Fail ho to asal error aata
+     hai, chup chaap Gemini par switch kabhi nahi hota. */
+  var ELEVEN_MODELS = [
+    { id: 'eleven_v4', name: 'Eleven v4 (Urdu)' },
+    { id: 'eleven_v3', name: 'Eleven v3 (Urdu)' }
+  ];
+  var elevenClipCache = {};
+  function elevenKeyStatus() { return workerCall('/elevenlabs/key'); }
+  function saveElevenKey(key) {
+    return workerCall('/elevenlabs/key', { method: 'POST', body: { key: key } });
+  }
+  function deleteElevenKey() {
+    return workerCall('/elevenlabs/key', { method: 'DELETE' });
+  }
+  // Nayi key bheji jaye to wohi test hoti hai, save nahi hoti.
+  function testElevenKey(key) {
+    return workerCall('/elevenlabs/test', {
+      method: 'POST', body: key ? { key: key } : {}
+    });
+  }
+  function listElevenVoices() { return workerCall('/elevenlabs/voices'); }
+
+  function elevenTtsOnce(text, voiceId, modelId, token) {
+    return fetch(WORKER_URL + '/elevenlabs/tts', {
+      method: 'POST',
+      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout
+        ? AbortSignal.timeout(180000) : undefined,
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+      body: JSON.stringify({ text: text, voiceId: voiceId, modelId: modelId })
+    }).then(function (resp) {
+      if (resp.ok) return resp.blob();
+      return resp.json().catch(function () { return {}; }).then(function (json) {
+        var err = new Error(json.error || ('ElevenLabs voice server HTTP ' + resp.status));
+        err.status = resp.status;
+        if (json.upstreamStatus) err.upstreamStatus = json.upstreamStatus;
+        throw err;
+      });
+    });
+  }
+  function elevenTts(text, voiceId, modelId) {
+    return workerLogin().then(function (token) {
+      return elevenTtsOnce(text, voiceId, modelId, token).catch(function (err) {
+        if (err.status !== 401 || err.upstreamStatus) throw err;
+        try { localStorage.removeItem(TOKEN_STORAGE); } catch (e) { /* blocked */ }
+        return workerLogin().then(function (fresh) {
+          return elevenTtsOnce(text, voiceId, modelId, fresh);
+        });
+      });
+    });
+  }
+
   function workerTtsOnce(body, token) {
     return fetch(WORKER_URL + '/tts', {
       method: 'POST',
@@ -1189,6 +1245,99 @@
     });
   }
 
+  /* ElevenLabs segments: har segment alag request, ek ke baad ek
+     (queue — load reject kam ho). Load/limit reject (429/503) par
+     ruk kar dobara koshish (4s, phir 6s); key/credits wali ghalti
+     par retry nahi, asal error report mein. Bani hui awaz cache
+     mein — dobara wohi text par credits zaya nahi hote. Jo
+     segment phir bhi na bane woh silentSegments + errors mein
+     aata hai aur caller video banane se pehle ruk jata hai.
+     clips.characters = asal lage characters (cache walay nahi). */
+  function synthesizeElevenSegments(texts, audioCtx, opts) {
+    opts = opts || {};
+    var run = voiceQueue.then(function () {
+      return synthesizeElevenSegmentsInner(texts, audioCtx, opts);
+    });
+    voiceQueue = run.then(function () {}, function () {});
+    return run;
+  }
+  function synthesizeElevenSegmentsInner(texts, audioCtx, opts) {
+    var clean = (texts || []).map(function (t) { return String(t || '').trim(); });
+    if (!clean.some(function (t) { return t.length > 0; })) {
+      return Promise.reject(new Error('No narration text for ElevenLabs voice.'));
+    }
+    if (!hasAuth()) {
+      return Promise.reject(new Error('Unlock nahi hai — page refresh karke password likhein, phir ElevenLabs awaz chalegi.'));
+    }
+    var voiceId = String(opts.voiceId || '').trim();
+    var modelId = ELEVEN_MODELS.some(function (m) { return m.id === opts.modelId; })
+      ? opts.modelId : ELEVEN_MODELS[0].id;
+    if (!voiceId) {
+      return Promise.reject(new Error('ElevenLabs voice chunein — New Video ke Voice hisse mein voice select karein.'));
+    }
+    var report = { requests: 0, characters: 0, errors: [], silentSegments: [] };
+    var clips = clean.map(function () { return null; });
+
+    function cacheKey(text) { return [modelId, voiceId, text].join('|'); }
+    function onePiece(text, attempt) {
+      var cached = elevenClipCache[cacheKey(text)];
+      if (cached) return Promise.resolve(cached);
+      report.requests++;
+      return elevenTts(text, voiceId, modelId)
+        .then(function (blob) { return decodeWav(blob, audioCtx); })
+        .then(function (buffer) {
+          report.characters += text.length;
+          elevenClipCache[cacheKey(text)] = buffer;
+          return buffer;
+        })
+        .catch(function (err) {
+          var status = err.upstreamStatus || err.status || 0;
+          var retryable = status === 429 || status === 503 || status === 502 ||
+            (!status && /fetch|network|load failed|failed to/i.test(String(err.message || '')));
+          // Credits/key wali ghalti par retry ka faida nahi.
+          if (/credits|key ghalat/i.test(String(err.message || ''))) retryable = false;
+          if (retryable && attempt < 2) {
+            return sleepMs(attempt === 0 ? 4000 : 6000)
+              .then(function () { return onePiece(text, attempt + 1); });
+          }
+          throw err;
+        });
+    }
+    function oneSegment(text, index) {
+      if (!text) {
+        clips[index] = silentBuffer(' ', audioCtx);
+        return Promise.resolve();
+      }
+      var pieces = splitLongText(text, 1400);
+      var buffers = [];
+      var chain = Promise.resolve();
+      pieces.forEach(function (piece) {
+        chain = chain.then(function () {
+          return onePiece(piece, 0).then(function (buf) { buffers.push(buf); });
+        });
+      });
+      return chain.then(function () {
+        clips[index] = concatBuffers(buffers, audioCtx);
+      }).catch(function (err) {
+        report.errors.push(err);
+        report.silentSegments.push(index);
+        clips[index] = silentBuffer(text, audioCtx);
+      });
+    }
+    var chain = Promise.resolve();
+    clean.forEach(function (text, index) {
+      chain = chain.then(function () { return oneSegment(text, index); });
+    });
+    return chain.then(function () {
+      clips.requestCount = report.requests;
+      clips.characters = report.characters;
+      clips.errors = report.errors;
+      clips.silentSegments = report.silentSegments;
+      clips.report = report;
+      return clips;
+    });
+  }
+
   /* ---------- Finance voice batch: items per request option ----------
      Owner order 2026-12-24: wahi Questions-per-request pick yahan
      bhi lagta hai (1/2/3/5 proven, 10 try combined segment se,
@@ -1584,6 +1733,13 @@
     listKeys: listKeys,
     saveKey: saveKey,
     deleteKey: deleteKey,
+    ELEVEN_MODELS: ELEVEN_MODELS,
+    elevenKeyStatus: elevenKeyStatus,
+    saveElevenKey: saveElevenKey,
+    deleteElevenKey: deleteElevenKey,
+    testElevenKey: testElevenKey,
+    listElevenVoices: listElevenVoices,
+    synthesizeElevenSegments: synthesizeElevenSegments,
     hasBackupKey: hasBackupKey,
     clearBackupKey: clearBackupKey,
     CHECK_MODEL: CHECK_MODEL,
