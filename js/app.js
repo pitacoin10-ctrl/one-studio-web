@@ -1595,7 +1595,11 @@
     if (bankSource) parts.push(bankSource);
     if (bankFilter !== 'all') parts.push(bankFilter);
     if (bankSearchText.trim()) parts.push('"' + bankSearchText.trim() + '"');
-    return parts.join(' → ') + '  =  ' + rowsLength.toLocaleString() + ' sawal';
+    /* Web bank mein sirf MCQ hain — Examly ki ginti mein Short/Long bhi
+       shamil hotay hain (masalan Chem 9 Ch 1 ALP kul 42 = MCQ 5 +
+       Short 28 + Long 9), is liye yahan saaf likha hai ke ye MCQ ginti hai. */
+    return parts.join(' → ') + '  =  ' + rowsLength.toLocaleString() +
+      ' MCQ sawal (sirf MCQ — Short/Long is bank mein nahi)';
   }
   function updateSelectionTray() {
     var selected = selectionSet().length;
