@@ -227,6 +227,13 @@
 
   function clear() { bank = []; save(); }
 
+  function add(q) { bank.push(q); save(); return bank.slice(); }
+
+  function replaceAt(index, q) {
+    if (index >= 0 && index < bank.length) { bank[index] = q; save(); }
+    return bank.slice();
+  }
+
   function topics() {
     var seen = {};
     bank.forEach(function (q) {
@@ -259,6 +266,8 @@
     questionsToCSV: questionsToCSV,
     loadSample: loadSample,
     clear: clear,
+    add: add,
+    replaceAt: replaceAt,
     topics: topics,
     pick: pick,
     sampleCSV: function () { return questionsToCSV(SAMPLE); },

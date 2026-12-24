@@ -3,259 +3,405 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<meta name="color-scheme" content="light dark" />
-<title>One Studio Web — New Video</title>
-<link rel="stylesheet" href="css/style.css?v=keyboxes-20261224" />
+<meta name="color-scheme" content="light" />
+<title>One Studio Web — Money Quiz Studio</title>
+<link rel="stylesheet" href="css/style.css?v=mockv5-20261224" />
 </head>
 <body>
-<header class="topbar">
-  <div class="brand">One Studio <span class="web-tag">Web</span></div>
-  <div class="topbar-note">v1 · free · runs in your browser</div>
-</header>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand"><div class="coin">$</div><div><b>MONEY QUIZ</b><span>One Studio Web</span></div></div>
+    <nav class="nav" id="sideNav">
+      <button type="button" data-nav="dashboard" class="active">⌂ Dashboard</button>
+      <button type="button" data-nav="new">＋ New Video</button>
+      <button type="button" data-nav="bank">▤ Question Bank <span class="count" id="navBankCount">0</span></button>
+      <button type="button" data-nav="review">✓ Review Queue <span class="count" id="navReviewCount">0</span></button>
+      <button type="button" data-nav="videos">▶ My Videos</button>
+      <button type="button" data-nav="design">🎨 Design Studio</button>
+      <button type="button" data-nav="finance">123 Finance</button>
+      <button type="button" data-nav="settings">⚙ Settings</button>
+    </nav>
+    <div class="side-foot">
+      <div class="server-badge"><span class="dot"></span> Voice server connected</div>
+      Gemini key Cloudflare par chhupi hai — page mein kabhi nahi aati.
+    </div>
+  </aside>
 
-<main class="page">
-  <!-- ============ New Video ============ -->
-  <section class="card phone" aria-label="New Video">
-    <h1>New Video</h1>
-
-    <label class="field-label" for="videoTopic">Video topic</label>
-    <input class="title-input" id="videoTopic" type="text"
-           placeholder="e.g. Class 9 Chemistry" autocomplete="off" />
-
-    <div id="top100TitleRow" hidden>
-      <label class="field-label" for="top100Title">Video title (header bar — Top 100 template)</label>
-      <input class="title-input" id="top100Title" type="text"
-             placeholder="e.g. Top 100 MCQs" autocomplete="off" />
-      <p class="hint">Shown on every screen of a Top 100 video. Pick up to 100 questions for a long list.</p>
+  <main class="main" id="mainScroll">
+    <div class="topbar">
+      <div><h1 id="pageTitle">Dashboard</h1><div class="sub" id="pageSub">Money Quiz — Real Estate &amp; Insurance practice questions</div></div>
+      <div class="spacer"></div>
+      <span class="pill-badge gold" id="voiceBadge">Voice: batch 5 = 1 request</span>
     </div>
 
-    <div class="group">
-      <button class="row" type="button" id="topicRow">
-        <span class="texts">
-          <span class="name">Select topic</span>
-          <span class="value" id="topicValue">All topics</span>
-        </span>
-        <span class="chev" aria-hidden="true">‹</span>
-      </button>
-      <button class="row" type="button" id="questionsRow">
-        <span class="texts">
-          <span class="name">Select questions</span>
-          <span class="value" id="questionsValue">10 selected · 0 in bank</span>
-        </span>
-        <span class="chev" aria-hidden="true">‹</span>
-      </button>
-      <button class="row" type="button" id="templateRow">
-        <span class="texts">
-          <span class="name">Design Template</span>
-          <span class="value" id="templateValue">Template: Default</span>
-        </span>
-        <span class="chev" aria-hidden="true">‹</span>
-      </button>
-    </div>
-
-    <!-- Topic picker (hidden until the Topic row is tapped) -->
-    <div class="picker" id="topicPicker" hidden>
-      <div class="picker-title">Topic</div>
-      <div class="picker-list" id="topicList"></div>
-    </div>
-
-    <!-- Questions picker (hidden until the Questions row is tapped) -->
-    <div class="picker" id="questionsPicker" hidden>
-      <div class="picker-title">Questions</div>
-      <label class="field-label" for="questionCount">How many questions?</label>
-      <input class="title-input" id="questionCount" type="number" min="1" max="100" value="10" />
-      <label class="check-line"><input type="checkbox" id="shuffleQuestions" /> Shuffle order</label>
-      <div class="picker-list" id="questionList"></div>
-    </div>
-
-    <!-- Template picker (hidden until the Template row is tapped) -->
-    <div class="picker" id="templatePicker" hidden>
-      <div class="picker-title">Design Template</div>
-      <div class="picker-list" id="templateList"></div>
-    </div>
-
-    <div class="more">
-      <button class="more-toggle" type="button" id="moreToggle" aria-expanded="false" aria-controls="morePanel">
-        More settings
-        <span class="chev" aria-hidden="true">‹</span>
-      </button>
-      <div class="more-panel" id="morePanel">
-        <div class="more-card">
-          <p class="seg-label">Format</p>
-          <div class="segmented" role="group" aria-label="Format">
-            <button type="button" aria-pressed="true" data-format="fast">Fast (new)</button>
-            <button type="button" aria-pressed="false" data-format="classic">Classic</button>
-          </div>
-
-          <div class="switch-row">
-            <span class="label">Speak the letter with the correct answer (A / B / C / D)</span>
-            <button class="switch" type="button" role="switch" aria-checked="true" id="swSpeakLetter" aria-label="Speak the letter with the correct answer"></button>
-          </div>
-          <div class="switch-row">
-            <span class="label">Speak the question number before the question</span>
-            <button class="switch" type="button" role="switch" aria-checked="false" id="swSpeakNumber" aria-label="Speak the question number before the question"></button>
-          </div>
-          <div class="switch-row">
-            <span class="label">Speak the options in a fast video</span>
-            <button class="switch" type="button" role="switch" aria-checked="true" id="swSpeakOptions" aria-label="Speak the options in a fast video"></button>
-          </div>
-
-          <button class="voice-check" type="button" id="voiceCheckBtn">Check voice</button>
-          <div class="voice-check-result" id="voiceCheckResult" aria-live="polite"></div>
+    <!-- ============ Dashboard ============ -->
+    <section class="view active" id="view-dashboard">
+      <div class="stats" id="dashStats"></div>
+      <div class="dash-grid">
+        <div class="card">
+          <h2>Quick start — new video</h2>
+          <p class="hint">Topic chunein, video seedha New Video screen par tayyar milegi.</p>
+          <div class="chips" id="quickTopics"></div>
+        </div>
+        <div class="card">
+          <h2>Recent videos</h2>
+          <p class="hint">Is browser mein bani hui videos.</p>
+          <div id="recentList"></div>
+          <button type="button" class="btn small" data-nav="videos">See all videos</button>
         </div>
       </div>
-    </div>
+    </section>
 
-    <div class="actions">
-      <button class="btn-preview" type="button" id="previewBtn">Preview (first question)</button>
-      <button class="btn-make" type="button" id="makeVideoBtn">Make Video</button>
-    </div>
-    <p class="save-note">Video downloads as a file — save it where you like.</p>
+    <!-- ============ New Video ============ -->
+    <section class="view" id="view-new">
+      <div class="studio">
+        <div class="controls">
+          <div class="card">
+            <h2>1 · Topic &amp; questions</h2>
+            <p class="hint">Topic, sawalon ki tadaad aur pick ka tareeqa.</p>
+            <div class="field">
+              <p class="label">Topic</p>
+              <div class="chips" id="topicChips"></div>
+            </div>
+            <div class="field">
+              <label class="label" for="videoTopic">Video topic (title / intro)</label>
+              <input id="videoTopic" type="text" placeholder="e.g. Real Estate" autocomplete="off" />
+            </div>
+            <div id="top100TitleRow" hidden>
+              <label class="label" for="top100Title">Video title (header bar — Top 100 template)</label>
+              <input id="top100Title" type="text" placeholder="e.g. Top 100 MCQs" autocomplete="off" />
+              <p class="hint">Shown on every screen of a Top 100 video.</p>
+            </div>
+            <div class="group">
+              <button class="row" type="button" id="topicRow"><span class="texts"><span class="name">Select topic</span><span class="value" id="topicValue">All topics</span></span><span class="chev">›</span></button>
+              <button class="row" type="button" id="questionsRow"><span class="texts"><span class="name">Select questions</span><span class="value" id="questionsValue">10 selected · 0 in bank</span></span><span class="chev">›</span></button>
+              <button class="row" type="button" id="templateRow"><span class="texts"><span class="name">Design Template</span><span class="value" id="templateValue">Template: Default</span></span><span class="chev">›</span></button>
+            </div>
+            <div class="picker" id="topicPicker" hidden><div class="picker-title">Topic</div><div class="picker-list" id="topicList"></div></div>
+            <div class="picker" id="questionsPicker" hidden>
+              <div class="picker-title">Questions</div>
+              <label class="label" for="questionCount">How many questions?</label>
+              <input id="questionCount" type="number" min="1" max="100" value="10" />
+              <label class="check-line"><input type="checkbox" id="shuffleQuestions" /> Shuffle order</label>
+              <div class="picker-list" id="questionList"></div>
+            </div>
+            <div class="picker" id="templatePicker" hidden><div class="picker-title">Design Template</div><div class="picker-list" id="templateList"></div></div>
+            <div class="two">
+              <div class="field"><p class="label">Questions</p>
+                <div class="seg" id="countSeg">
+                  <button type="button" data-count="10" class="active">10</button>
+                  <button type="button" data-count="20">20</button>
+                  <button type="button" data-count="100">100</button>
+                  <button type="button" data-count="custom">Custom</button>
+                </div>
+              </div>
+              <div class="field"><p class="label">Format</p>
+                <div class="seg" role="group" aria-label="Format">
+                  <button type="button" aria-pressed="true" data-format="fast">Fast (new)</button>
+                  <button type="button" aria-pressed="false" data-format="classic">Classic</button>
+                </div>
+              </div>
+            </div>
+            <div class="field"><p class="label">Pick questions</p>
+              <div class="seg" id="pickSeg">
+                <button type="button" data-pick="auto" class="active">Auto · verified</button>
+                <button type="button" data-pick="manual">Manual</button>
+                <button type="button" data-pick="shuffle">Shuffle</button>
+              </div>
+              <p class="hint" id="pickHint">Auto: bank se pehle sawal, flagged sawal shamil nahi.</p>
+            </div>
+          </div>
 
-    <!-- Render progress + preview -->
-    <div class="render" id="renderBox" hidden>
-      <div class="render-status" id="renderStatus" aria-live="polite">Ready.</div>
-      <div class="progress"><div class="progress-bar" id="renderBar" style="width:0%"></div></div>
-      <video id="videoPreview" controls playsinline hidden></video>
-      <div class="render-meta" id="renderMeta"></div>
-      <a class="btn-download" id="downloadBtn" hidden download="one-studio-video.webm">Download video</a>
-    </div>
+          <div class="card">
+            <h2>2 · Think time &amp; timing</h2>
+            <p class="hint">Options parhne ke baad jawab se pehle ka countdown — video bilkul yahi waqt legi.</p>
+            <div class="field"><p class="label">Think time</p>
+              <div class="seg" id="thinkSeg">
+                <button type="button" data-think="3">3 sec</button>
+                <button type="button" data-think="5" class="active gold-on">5 sec</button>
+                <button type="button" data-think="10">10 sec</button>
+              </div>
+            </div>
+            <div class="scene-math" id="sceneMath"></div>
+            <div class="toggle-row"><div class="t"><b>Speak the letter with the correct answer</b><span>A / B / C / D jawab ke sath</span></div>
+              <button class="switch" type="button" role="switch" aria-checked="true" id="swSpeakLetter" aria-label="Speak the letter with the correct answer"></button></div>
+            <div class="toggle-row"><div class="t"><b>Speak the question number</b><span>Sawal se pehle number</span></div>
+              <button class="switch" type="button" role="switch" aria-checked="true" id="swSpeakNumber" aria-label="Speak the question number before the question"></button></div>
+            <div class="toggle-row"><div class="t"><b>Speak the options</b><span>Fast video mein options bhi</span></div>
+              <button class="switch" type="button" role="switch" aria-checked="true" id="swSpeakOptions" aria-label="Speak the options in a fast video"></button></div>
+          </div>
 
-    <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  </section>
+          <div class="card">
+            <h2>3 · Voice</h2>
+            <p class="hint">Batch awaz: 5 sawal = 1 Gemini request, 10 sawal = 2 requests.</p>
+            <div class="batch-box" id="batchBox"></div>
+            <div class="make-row">
+              <button class="btn" type="button" id="voiceCheckBtn">▶&nbsp; Test voice</button>
+              <button class="btn" type="button" data-nav="design">Design Studio</button>
+            </div>
+            <div class="voice-check-result" id="voiceCheckResult" aria-live="polite"></div>
+            <div class="more">
+              <button class="more-toggle" type="button" id="moreToggle" aria-expanded="false" aria-controls="morePanel">More settings <span class="chev">›</span></button>
+              <div class="more-panel" id="morePanel"><div class="more-card">
+                <p class="hint">Voice, model aur keys Settings mein hain. Think time oopar wale pick se hi chalta hai.</p>
+                <button class="btn small" type="button" data-nav="settings">Open Settings</button>
+              </div></div>
+            </div>
+          </div>
 
-  <!-- ============ Number Questions (Finance) ============ -->
-  <section class="card">
-    <h2>Number Questions (Finance)</h2>
-    <p class="muted">One video = 8–10 short questions, each a different topic.
-      Question → big number → one line reason. Two language sets, same
-      template: Urdu/Roman + rupees, and English + dollars.</p>
+          <div class="make-row sticky-make">
+            <button class="btn" type="button" id="previewBtn">Preview (first question)</button>
+            <button class="btn primary big" type="button" id="makeVideoBtn">🎬&nbsp; Make Video</button>
+          </div>
+          <p class="save-note">Video downloads as a file — save it where you like.</p>
 
-    <p class="seg-label">Language set</p>
-    <div class="segmented" role="group" aria-label="Finance language">
-      <button type="button" aria-pressed="true" data-fin-lang="ur">Urdu · rupees</button>
-      <button type="button" aria-pressed="false" data-fin-lang="en">English · dollars</button>
-    </div>
+          <div class="card render" id="renderBox" hidden>
+            <h2>Making your video…</h2>
+            <div class="render-status" id="renderStatus" aria-live="polite">Ready.</div>
+            <div class="progress"><div class="progress-bar" id="renderBar" style="width:0%"></div></div>
+            <video id="videoPreview" controls playsinline hidden></video>
+            <div class="render-meta" id="renderMeta"></div>
+            <div class="make-row">
+              <a class="btn navy" id="downloadBtn" hidden download="one-studio-video.webm">Download MP4</a>
+              <button class="btn" type="button" data-nav="videos">My Videos</button>
+            </div>
+          </div>
+        </div>
 
-    <label class="field-label" for="finChannel">Channel name (footer on every screen)</label>
-    <input class="title-input" id="finChannel" type="text"
-           placeholder="e.g. One Studio" autocomplete="off" />
-
-    <label class="field-label" for="finItemsUr">Urdu set — one item per line</label>
-    <textarea class="title-input fin-textarea" id="finItemsUr" rows="8"
-      placeholder="Sawal | bara number | ek line wajah&#10;e.g. Pakistan mein ek litre petrol kitne ka hai? | 268 rupees | Tax aur import cost"></textarea>
-    <label class="field-label" for="finItemsEn">English set — one item per line</label>
-    <textarea class="title-input fin-textarea" id="finItemsEn" rows="8"
-      placeholder="Question | big number | one-line reason&#10;e.g. How much is one litre of petrol in Pakistan? | 268 rupees | Tax and import cost"></textarea>
-    <p class="hint">Format per line: <code>question | number | reason</code> — 8–10 lines.
-      Rate numbers (bank profit, tax, interest) must be verified before the
-      video — no guessing. The first video's questions are a separate step;
-      this is the template only.</p>
-    <p class="muted" id="finCount">0 items · Urdu set</p>
-
-    <div class="actions">
-      <button class="btn-preview" type="button" id="finPreviewBtn">Preview (first item)</button>
-      <button class="btn-make" type="button" id="finMakeBtn">Make Finance Video</button>
-    </div>
-
-    <div class="render" id="finRenderBox" hidden>
-      <div class="render-status" id="finRenderStatus" aria-live="polite">Ready.</div>
-      <div class="progress"><div class="progress-bar" id="finRenderBar" style="width:0%"></div></div>
-      <video id="finVideoPreview" controls playsinline hidden></video>
-      <div class="render-meta" id="finRenderMeta"></div>
-      <a class="btn-download" id="finDownloadBtn" hidden download="finance-video.webm">Download video</a>
-    </div>
-
-    <div class="fin-actions">
-      <h3>Voiced render (GitHub Actions)</h3>
-      <p class="muted">The browser preview is silent without a Gemini key.
-        For a voiced video, the key lives ONLY as a GitHub Actions secret
-        (<code>GEMINI_API_KEY</code>) in this repo — never in the browser,
-        never in chat. The page builds the dispatch payload below; dispatch
-        the <code>voiced-render</code> workflow with it and the video comes
-        back as a downloadable artifact.</p>
-      <textarea class="title-input fin-textarea" id="finPayload" rows="4" readonly
-        placeholder="Fill in the items above, then the dispatch payload appears here."></textarea>
-      <div class="bank-actions">
-        <button type="button" class="btn-ghost" id="finCopyPayloadBtn">Copy payload</button>
-        <a class="btn-ghost" id="finWorkflowLink" target="_blank" rel="noopener"
-           href="https://github.com/pitacoin10-ctrl/one-studio-web/actions/workflows/voiced-render.yml">Open workflow (dispatch)</a>
+        <div class="preview-wrap">
+          <div class="phone"><img id="livePreview" alt="Live preview of the first question" /></div>
+          <div class="preview-actions">
+            <button class="btn small" type="button" id="previewPlayBtn">▶&nbsp; Play preview</button>
+            <button class="btn small" type="button" id="previewNextBtn">Next question →</button>
+          </div>
+          <p class="hint center" id="previewCaption">Live preview — asal template ki pehli screen</p>
+        </div>
       </div>
-      <p class="hint">Secret setup (owner, once): repo → Settings → Secrets and
-        variables → Actions → New repository secret → name
-        <code>GEMINI_API_KEY</code>, value = your Gemini API key. The workflow
-        reads it only as <code>${{ secrets.GEMINI_API_KEY }}</code>.</p>
-    </div>
-  </section>
+    </section>
 
-  <!-- ============ Bank ============ -->
-  <section class="card">
-    <h2>Question bank</h2>
-    <p class="muted" id="bankSummary">0 questions in the bank.</p>
-    <div class="bank-actions">
-      <label class="btn-file">Import CSV
+    <!-- ============ Question Bank ============ -->
+    <section class="view" id="view-bank">
+      <div class="toolbar">
+        <div class="search"><input id="bankSearch" type="search" placeholder="Search questions…" autocomplete="off" /></div>
+        <div class="seg bank-filter" id="bankFilter">
+          <button type="button" data-filter="all" class="active">All</button>
+          <button type="button" data-filter="verified">Verified</button>
+          <button type="button" data-filter="draft">Draft</button>
+          <button type="button" data-filter="flagged">Flagged</button>
+        </div>
+      </div>
+      <div class="toolbar">
+        <label class="btn" for="csvFile">⬆&nbsp; Import CSV</label>
         <input type="file" id="csvFile" accept=".csv,text/csv" hidden />
-      </label>
-      <button type="button" class="btn-ghost" id="loadSampleBtn">Load sample set (10)</button>
-      <button type="button" class="btn-ghost" id="clearBankBtn">Clear bank</button>
-      <button type="button" class="btn-ghost" id="exportBankBtn">Export CSV</button>
-    </div>
-    <p class="hint">CSV header: certificate,domain,objective,question,option_a,option_b,option_c,option_d,correct,explanation,source,formulanames,formulanamesur,notes</p>
-    <div class="bank-list" id="bankList"></div>
-  </section>
+        <button type="button" class="btn" id="exportBankBtn">⬇&nbsp; Export</button>
+        <button type="button" class="btn" id="addQuestionBtn">+&nbsp; Add Question</button>
+        <button type="button" class="btn" id="loadSampleBtn">Load sample set (10)</button>
+        <button type="button" class="btn danger" id="clearBankBtn">Clear bank</button>
+      </div>
+      <p class="muted" id="bankSummary">0 questions in the bank.</p>
+      <p class="hint">CSV header: certificate,domain,objective,question,option_a,option_b,option_c,option_d,correct,explanation,source,formulanames,formulanamesur,notes</p>
 
-  <!-- ============ Settings ============ -->
-  <section class="card">
-    <h2>Settings</h2>
-    <label class="field-label" for="voicePassword">Voice password</label>
-    <input class="title-input" id="voicePassword" type="password" autocomplete="off"
-           placeholder="Your voice password — key stays hidden on the server" />
-    <p class="hint">The Gemini key is hidden on your Cloudflare voice server — it never
-      comes to this page. Type your voice password once; it is saved in this browser
-      only and used to log in to the voice server.</p>
-    <h3 class="keys-heading">Gemini keys — Urdu, English &amp; topics (separate)</h3>
-    <p class="hint">Type each language/topic's own Gemini key in its box and press
-      <strong>Save</strong> — the key is saved on Cloudflare (nobody can see it
-      without your voice password) and is not kept in this page/browser.
-      When a video is made, the topic key is used first, then the language
-      (English/Urdu) key, then the default key. <strong>Delete</strong> removes
-      the key from Cloudflare too.</p>
-    <div id="keyBoxes"></div>
-    <div class="key-add-row">
-      <input class="title-input" id="newTopicKeyName" type="text" autocomplete="off"
-             placeholder="New topic name — e.g. Chemistry, Citizenship" />
-      <button type="button" class="btn-ghost" id="addTopicKeyBtn">Add topic key box</button>
-    </div>
-    <div class="voice-check-result" id="keyBoxesResult" aria-live="polite"></div>
-    <label class="field-label" for="geminiKey">Gemini TTS key (backup only)</label>
-    <input class="title-input" id="geminiKey" type="password" autocomplete="off"
-           placeholder="Optional backup — leave empty when using the password" />
-    <p class="hint">Backup route only. Without a password or a key, videos render with
-      a silent track — the picture and timing still work.</p>
-    <label class="field-label" for="voiceSelect">Voice</label>
-    <select class="title-input" id="voiceSelect"></select>
-    <label class="field-label" for="modelSelect">TTS model</label>
-    <select class="title-input" id="modelSelect"></select>
-    <button type="button" class="btn-ghost" id="testKeyBtn">Test voice</button>
-    <div class="voice-check-result" id="testKeyResult" aria-live="polite"></div>
-    <label class="field-label" for="thinkTime">Think time (seconds)</label>
-    <select class="title-input" id="thinkTime">
-      <option value="3">3 seconds</option>
-      <option value="5" selected>5 seconds</option>
-      <option value="10">10 seconds</option>
-    </select>
-    <p class="hint">Countdown after the options are read, before the answer is shown.
-      The video uses exactly the time picked here.</p>
-  </section>
-</main>
+      <div class="card" id="addQuestionCard" hidden>
+        <h2 id="addQuestionTitle">Add question</h2>
+        <div class="field"><label class="label" for="aqTopic">Topic</label><input id="aqTopic" type="text" placeholder="e.g. Real Estate" /></div>
+        <div class="field"><label class="label" for="aqQuestion">Question</label><input id="aqQuestion" type="text" placeholder="Question text" /></div>
+        <div class="two">
+          <div class="field"><label class="label" for="aqA">Option A</label><input id="aqA" type="text" /></div>
+          <div class="field"><label class="label" for="aqB">Option B</label><input id="aqB" type="text" /></div>
+          <div class="field"><label class="label" for="aqC">Option C</label><input id="aqC" type="text" /></div>
+          <div class="field"><label class="label" for="aqD">Option D</label><input id="aqD" type="text" /></div>
+        </div>
+        <div class="two">
+          <div class="field"><label class="label" for="aqCorrect">Correct</label>
+            <select id="aqCorrect"><option>A</option><option>B</option><option>C</option><option>D</option></select></div>
+          <div class="field"><label class="label" for="aqExplanation">Explanation</label><input id="aqExplanation" type="text" placeholder="One-line reason" /></div>
+        </div>
+        <div class="make-row">
+          <button type="button" class="btn primary" id="aqSaveBtn">Save question</button>
+          <button type="button" class="btn" id="aqCancelBtn">Cancel</button>
+        </div>
+      </div>
 
-<footer class="foot">One Studio Web v1 · static site, no server · English UI (Urdu quiz labels kept where the bank has them)</footer>
+      <div class="select-tools">
+        <label class="check-line"><input type="checkbox" id="selectAllShown" /> Select all shown</label>
+        <span class="muted" id="selectedCount">0 selected</span>
+        <button type="button" class="btn small" id="clearSelectionBtn">Clear selection</button>
+      </div>
+      <div class="selection-bar" id="bankSelectionBar" hidden>
+        <b id="selectionBarText">0 selected</b>
+        <button type="button" class="btn primary small" id="useSelectedBtn">Use selected in video</button>
+        <button type="button" class="btn small" id="exportSelectedBtn">Export selected</button>
+      </div>
+      <div class="card"><div id="bankRows"></div><div class="bank-list" id="bankList" hidden></div></div>
+    </section>
+
+    <!-- ============ Review Queue ============ -->
+    <section class="view" id="view-review">
+      <div class="sync-note"><span class="sync-ico">✓</span><div><b>Review Queue</b><br/>
+        Draft aur flagged sawal yahan aate hain. <b>Keep</b> = verified, video mein chalega.
+        <b>Reject</b> = flagged, auto-pick se bahir rahega — sawal delete nahi hota.</div></div>
+      <div class="card"><div id="reviewRows"></div></div>
+    </section>
+
+    <!-- ============ My Videos ============ -->
+    <section class="view" id="view-videos">
+      <div class="toolbar"><div class="spacer"></div>
+        <button type="button" class="btn primary" data-nav="new">+&nbsp; New Video</button></div>
+      <div class="video-grid" id="videoGrid"></div>
+    </section>
+
+    <!-- ============ Design Studio ============ -->
+    <section class="view" id="view-design">
+      <div class="studio">
+        <div class="controls">
+          <div class="card"><h2>Template</h2><p class="hint">Asal templates — jo chunein ge wahi video mein lagega.</p>
+            <div class="template-grid" id="templateGrid"></div></div>
+          <div class="card"><h2>Background colour</h2><p class="hint">Template ke background par apna rang.</p>
+            <div class="swatches" id="swatches"></div></div>
+          <div class="card"><h2>Option style</h2>
+            <div class="chips" id="optStyleChips"></div>
+            <h2 style="margin-top:16px">Timer style</h2>
+            <div class="chips" id="timerStyleChips"></div>
+            <p class="hint" style="margin-top:10px">Money Quiz jaise fixed-look templates mein option style template ka apna rehta hai.</p></div>
+          <div class="card"><h2>Saved looks</h2><p class="hint">Template + rang + style + think time ek naam se save karein.</p>
+            <div id="savedLooks"></div>
+            <div class="make-row"><input id="lookName" type="text" placeholder="Look ka naam — e.g. Real Estate Gold" />
+            <button type="button" class="btn" id="saveLookBtn">Save current look</button></div></div>
+        </div>
+        <div class="preview-wrap">
+          <div class="phone"><img id="designPreview" alt="Design preview" /></div>
+          <div class="preview-actions">
+            <button class="btn small" type="button" id="designPlayBtn">▶&nbsp; Play preview</button>
+            <button class="btn small primary" type="button" id="useInNewBtn">Use in New Video →</button>
+          </div>
+          <p class="hint center" id="designCaption"></p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ Finance ============ -->
+    <section class="view" id="view-finance">
+      <div class="card">
+        <h2>Number Questions (Finance)</h2>
+        <p class="hint">One video = 8–10 short questions, each a different topic. Question → big number → one line reason.</p>
+        <p class="label">Language set</p>
+        <div class="seg" role="group" aria-label="Finance language">
+          <button type="button" aria-pressed="true" data-fin-lang="ur" class="active">Urdu · rupees</button>
+          <button type="button" aria-pressed="false" data-fin-lang="en">English · dollars</button>
+        </div>
+        <div class="field"><label class="label" for="finChannel">Channel name (footer on every screen)</label>
+          <input id="finChannel" type="text" placeholder="e.g. One Studio" autocomplete="off" /></div>
+        <div class="field"><label class="label" for="finItemsUr">Urdu set — one item per line</label>
+          <textarea class="fin-textarea" id="finItemsUr" rows="8" placeholder="Sawal | bara number | ek line wajah"></textarea></div>
+        <div class="field"><label class="label" for="finItemsEn">English set — one item per line</label>
+          <textarea class="fin-textarea" id="finItemsEn" rows="8" placeholder="Question | big number | one-line reason"></textarea></div>
+        <p class="hint">Format per line: <code>question | number | reason</code> — 8–10 lines. Rate numbers must be verified before the video.</p>
+        <p class="muted" id="finCount">0 items · Urdu set</p>
+        <div class="make-row">
+          <button class="btn" type="button" id="finPreviewBtn">Preview (first item)</button>
+          <button class="btn primary" type="button" id="finMakeBtn">Make Finance Video</button>
+        </div>
+        <div class="render" id="finRenderBox" hidden>
+          <div class="render-status" id="finRenderStatus" aria-live="polite">Ready.</div>
+          <div class="progress"><div class="progress-bar" id="finRenderBar" style="width:0%"></div></div>
+          <video id="finVideoPreview" controls playsinline hidden></video>
+          <div class="render-meta" id="finRenderMeta"></div>
+          <a class="btn navy" id="finDownloadBtn" hidden download="finance-video.webm">Download video</a>
+        </div>
+        <div class="fin-actions">
+          <h3>Voiced render (GitHub Actions)</h3>
+          <p class="hint">The key lives ONLY as a GitHub Actions secret (<code>GEMINI_API_KEY</code>) — never in the browser.</p>
+          <textarea class="fin-textarea" id="finPayload" rows="4" readonly placeholder="Fill in the items above, then the dispatch payload appears here."></textarea>
+          <div class="make-row">
+            <button type="button" class="btn" id="finCopyPayloadBtn">Copy payload</button>
+            <a class="btn" id="finWorkflowLink" target="_blank" rel="noopener" href="https://github.com/pitacoin10-ctrl/one-studio-web/actions/workflows/voiced-render.yml">Open workflow (dispatch)</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ Settings ============ -->
+    <section class="view" id="view-settings">
+      <div class="settings-grid">
+        <div class="card">
+          <h2>Voice connection</h2>
+          <p class="hint">Gemini key Cloudflare voice server par chhupi hai — is page par kabhi nahi aati.</p>
+          <div class="field"><label class="label" for="voicePassword">Voice password</label>
+            <input id="voicePassword" type="password" autocomplete="off" placeholder="Your voice password — key stays hidden" /></div>
+          <div class="field"><label class="label" for="geminiKey">Gemini TTS key (backup only)</label>
+            <input id="geminiKey" type="password" autocomplete="off" placeholder="Optional backup — leave empty when using the password" /></div>
+          <div class="two">
+            <div class="field"><label class="label" for="voiceSelect">Voice</label><select id="voiceSelect"></select></div>
+            <div class="field"><label class="label" for="modelSelect">TTS model</label><select id="modelSelect"></select></div>
+          </div>
+          <div class="make-row">
+            <button type="button" class="btn" id="testKeyBtn">▶&nbsp; Test voice</button>
+            <button type="button" class="btn navy" id="saveSettingsBtn">Save settings</button>
+          </div>
+          <div class="voice-check-result" id="testKeyResult" aria-live="polite"></div>
+        </div>
+        <div class="card">
+          <h2>Video defaults</h2>
+          <p class="hint">Think time New Video se synced hai — jo yahan chunein ge wahi video legi.</p>
+          <div class="field"><p class="label">Think time (seconds)</p>
+            <div class="seg" id="thinkSeg2">
+              <button type="button" data-think="3">3 sec</button>
+              <button type="button" data-think="5" class="active gold-on">5 sec</button>
+              <button type="button" data-think="10">10 sec</button>
+            </div>
+            <select id="thinkTime" hidden aria-hidden="true" tabindex="-1">
+              <option value="3">3 seconds</option><option value="5" selected>5 seconds</option><option value="10">10 seconds</option>
+            </select>
+          </div>
+          <div class="toggle-row"><div class="t"><b>Speak the letter with the answer</b><span>A / B / C / D</span></div>
+            <button class="switch" type="button" role="switch" aria-checked="true" id="sw2SpeakLetter" aria-label="Speak the letter with the answer"></button></div>
+          <div class="toggle-row"><div class="t"><b>Speak the question number</b><span>Sawal se pehle</span></div>
+            <button class="switch" type="button" role="switch" aria-checked="true" id="sw2SpeakNumber" aria-label="Speak the question number"></button></div>
+          <div class="toggle-row"><div class="t"><b>Speak the options</b><span>Fast video mein</span></div>
+            <button class="switch" type="button" role="switch" aria-checked="true" id="sw2SpeakOptions" aria-label="Speak the options"></button></div>
+        </div>
+      </div>
+      <div class="card" style="margin-top:16px">
+        <h2>Gemini keys — Urdu, English &amp; topics (separate)</h2>
+        <p class="hint">Har language/topic ki apni key us ke box mein paste karke <strong>Save</strong> dabayen —
+          key Cloudflare par save ho jati hai (voice password ke baghair koi nahi dekh sakta), page/browser mein nahi rehti.
+          Video mein key is tartib se chunti hai: topic wali → language (English/Urdu) wali → default.
+          <strong>Delete</strong> se key Cloudflare se bhi khatam ho jati hai.</p>
+        <div id="keyBoxes"></div>
+        <h3 class="keys-heading">Add topic key box</h3>
+        <div class="key-add-row">
+          <input id="newTopicKeyName" type="text" autocomplete="off" placeholder="New topic name — e.g. Chemistry, Citizenship" />
+          <button type="button" class="btn" id="addTopicKeyBtn">+ Add box</button>
+        </div>
+        <div class="voice-check-result" id="keyBoxesResult" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <footer class="foot">One Studio Web · Money Quiz Studio · English UI (Urdu quiz labels kept where the bank has them)</footer>
+  </main>
+</div>
+
+<nav class="bottom-nav" id="bottomNav">
+  <button type="button" data-nav="dashboard" class="active"><span>⌂</span>Home</button>
+  <button type="button" data-nav="bank"><span>▤</span>Bank</button>
+  <button type="button" data-nav="new" class="fab"><span>＋</span>New</button>
+  <button type="button" data-nav="videos"><span>▶</span>Videos</button>
+  <button type="button" id="moreBtn"><span>☰</span>More</button>
+</nav>
+<div class="sheet-backdrop" id="sheetBackdrop" hidden></div>
+<div class="more-sheet" id="moreSheet" hidden>
+  <button type="button" data-nav="review">✓ Review Queue <span class="count" id="sheetReviewCount">0</span></button>
+  <button type="button" data-nav="design">🎨 Design Studio</button>
+  <button type="button" data-nav="finance">123 Finance</button>
+  <button type="button" data-nav="settings">⚙ Settings</button>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script src="js/narration.js"></script>
 <script src="js/gemini.js?v=keyboxes-20261224"></script>
-<script src="js/bank.js"></script>
+<script src="js/bank.js?v=mockv5-20261224"></script>
 <script src="js/finance.js"></script>
-<script src="js/render.js?v=thinktime-20261224"></script>
-<script src="js/app.js?v=keyboxes-20261224"></script>
+<script src="js/render.js?v=mockv5-20261224"></script>
+<script src="js/app.js?v=mockv5-20261224"></script>
 </body>
 </html>

@@ -295,8 +295,18 @@
 
   var LETTERS = ['A', 'B', 'C', 'D'];
 
-  function template(name) {
-    return TEMPLATES[name] || TEMPLATES['Default'];
+  // Design Studio overrides (owner mock v5, applied 2026-12-24):
+  // background colour, option style and timer style chosen in the
+  // Design Studio merge over the picked template. Fixed-look
+  // templates (Money Quiz, KBC, ...) keep their own option style.
+  function template(name, design) {
+    var base = TEMPLATES[name] || TEMPLATES['Default'];
+    if (!design) return base;
+    var t = Object.assign({}, base);
+    if (design.bg) { t.bg = design.bg; t.bg2 = darker(design.bg, 0.82); }
+    if (design.timerStyle) t.timerStyle = design.timerStyle;
+    if (design.optStyle && !base.look) t.optStyle = design.optStyle;
+    return t;
   }
 
   function templateNames() { return Object.keys(TEMPLATES); }
@@ -2076,7 +2086,7 @@
     if (!offlineSupported()) return Promise.resolve(null);
     var questions = opts.questions || [];
     if (!questions.length) return Promise.reject(new Error('No questions to render.'));
-    var tpl = template(opts.templateName || 'Default');
+    var tpl = template(opts.templateName || 'Default', opts.design);
     var startedAt = performance.now();
     var built = buildTimeline(opts);
     var sampleRate = 48000;
@@ -2300,7 +2310,7 @@
       if (!info.canvasCapture) return reject(new Error('Canvas captureStream is not available in this browser.'));
       var questions = opts.questions || [];
       if (!questions.length) return reject(new Error('No questions to render.'));
-      var tpl = template(opts.templateName || 'Default');
+      var tpl = template(opts.templateName || 'Default', opts.design);
       var thinkTime = normalizeThinkTime(opts.thinkTime);
       var startedAt = performance.now();
 
@@ -3158,12 +3168,12 @@
   // Static preview frame of one question (data URL) — used by the
   // Preview button's first paint before the 1-question video is ready.
   // For the Top 100 look the topic doubles as the header title.
-  function previewFrameDataURL(question, templateName, topic, thinkTime) {
+  function previewFrameDataURL(question, templateName, topic, thinkTime, design) {
     var canvas = document.createElement('canvas');
     canvas.width = W;
     canvas.height = H;
     var tt = normalizeThinkTime(thinkTime);
-    drawFrame(canvas.getContext('2d'), template(templateName || 'Default'), {
+    drawFrame(canvas.getContext('2d'), template(templateName || 'Default', design), {
       question: question, index: 0, total: 1, topic: topic || '', title: topic || '',
       phase: 'question', countdownLeft: tt, countdownTotal: tt
     });
