@@ -1551,6 +1551,8 @@
     var selected = selectionSet().length;
     if ($('selectedCount')) $('selectedCount').textContent = selected + ' selected';
     if ($('bankSelectionBar')) $('bankSelectionBar').hidden = selected === 0;
+    /* bottom-fixed pop ke liye neeche jagah (aakhri sawal peeche na chhupe) */
+    document.body.classList.toggle('has-selection', selected > 0);
     if ($('selectionBarText')) {
       /* compact pop: "6 selected · 2 req" (Gemini requests) */
       $('selectionBarText').textContent = selected + ' selected · ' +

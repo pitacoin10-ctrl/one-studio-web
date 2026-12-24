@@ -44,7 +44,9 @@ button{cursor:pointer;min-height:40px;-webkit-tap-highlight-color:transparent}
 .pill-badge.gold{background:var(--gold-soft);color:#7a5600}
 .view{display:none}
 .view.active{display:block;animation:fade .22s ease}
-@keyframes fade{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+/* sirf opacity: transform hota to view ke andar wala bottom-fixed
+   selection pop animation ke doran ghalat jagah chala jata tha */
+@keyframes fade{from{opacity:0}to{opacity:1}}
 @media (prefers-reduced-motion:reduce){.view.active{animation:none}}
 .card{min-width:0;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:18px}
 .card h2{font-size:16px;margin:0 0 4px}
@@ -161,14 +163,25 @@ select:focus,input:focus,textarea:focus{outline:none;border-color:var(--gold);bo
 .topic-chip.active{background:var(--navy2);border-color:var(--navy2);color:#fff}
 .topic-chip.active .n{background:var(--gold);color:#4a3200}
 .select-tools{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin:12px 0}
-/* selection pop — compact ek line (owner 2026-12-24: "jga boht ly rha h"):
-   count + Use + Export ek hi chhoti patti mein, pehle do lines/~124px tha. */
+/* selection pop — compact ek line (owner 2026-12-24: "jga boht ly rha h"),
+   BOTTOM FIXED (owner 2026-12-24: "Bottom fix kro" / "Bottom fix ni hua"):
+   pehle position:sticky tha — pop apni asal jagah (Chapter ke paas, screen
+   ke beech) par aata tha aur neeche scroll karne par oopar ghayab ho jata
+   tha, bottom par fix hi nahi tha. Ab position:fixed hai: hamesha screen
+   ke bottom par, mobile par bottom nav ke bilkul oopar, scroll se nahi
+   hilta. Desktop par sidebar (238px) ke baad wale hisse ke centre mein. */
 .selection-bar{display:flex;gap:6px;align-items:center;flex-wrap:nowrap;background:var(--navy2);color:#fff;
-  width:fit-content;max-width:100%;border-radius:12px;padding:6px 8px;margin:0 auto 10px;
-  position:sticky;bottom:12px;z-index:5;box-shadow:0 8px 24px rgba(10,28,56,.28)}
+  width:max-content;max-width:calc(100vw - 28px);border-radius:12px;padding:6px 8px;margin:0;
+  position:fixed;left:calc(50vw + 119px);transform:translateX(-50%);bottom:18px;z-index:45;
+  box-shadow:0 8px 24px rgba(10,28,56,.28)}
 .selection-bar b{flex:1 1 auto;min-width:0;font-size:13px;line-height:1.2;padding-left:4px}
 .selection-bar .btn{flex:0 0 auto;min-height:34px;padding:5px 11px;font-size:12.5px;border-radius:9px;white-space:nowrap}
-@media (max-width:860px){.selection-bar{bottom:calc(78px + env(safe-area-inset-bottom));max-width:calc(100vw - 28px)}}
+/* pop bottom par hai to aakhri sawal us ke peeche na chhupe */
+body.has-selection .main{padding-bottom:104px}
+@media (max-width:860px){
+  .selection-bar{left:50%;bottom:calc(80px + env(safe-area-inset-bottom))}
+  body.has-selection .main{padding-bottom:calc(168px + env(safe-area-inset-bottom))}
+}
 .topic-section{margin-bottom:18px}
 .topic-section:last-child{margin-bottom:0}
 .topic-head{display:flex;align-items:center;gap:8px;background:linear-gradient(90deg,var(--navy2),var(--navy3));
