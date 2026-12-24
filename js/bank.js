@@ -9,12 +9,25 @@
    (import/add/edit/clear/review) wapas Cloudflare save ho jata hai,
    is liye doosri device/browser par bhi wohi bank milta hai.
    localStorage wali copy sirf cache hai: foran show karne aur
-   offline ke liye. Password na ho to bank sirf local rehta hai. */
+   offline ke liye. Password na ho to bank sirf local rehta hai.
+   Refresh fix 2026-12-24: 16,828 sawalon ka bank ~9.2 MB hai,
+   localStorage mein fit nahi hota tha — refresh par purana
+   10-sawal sample reh jata tha aur Cloudflare se poora bank
+   dobara aane mein der/fail ho to data khatam lagta tha. Ab asal
+   cache IndexedDB mein hai (bari storage): refresh par bank
+   foran wahin se show hota hai, Cloudflare check peeche chalta
+   hai, aur woh fail ho jaye to bhi bank screen par rehta hai. */
 
 (function () {
   'use strict';
 
   var STORAGE_KEY = 'one-studio-web-bank-v1';
+  // Chhoti si meta copy: multi-tab ko pata chale ke bank badla hai
+  // (poora bank localStorage mein nahi aata, IndexedDB mein hai).
+  var META_KEY = 'one-studio-web-bank-meta-v1';
+  var IDB_NAME = 'one-studio-web-bank-db';
+  var IDB_STORE = 'kv';
+  var IDB_KEY = 'bank-v1';
 
   // App CSV header, in order. The first 14 columns are the original
   // app header, unchanged; class/subject/chapter and the used-tracking
@@ -304,7 +317,9 @@
     dirtyWhileLoading: false,
     version: 0,        // Cloudflare bank ka version (race hifazat)
     dirty: false,      // local tabdeeli jo abhi cloud save nahi hui
-    syncSeq: 0         // purani sync response nayi ko na mitaye
+    syncSeq: 0,        // purani sync response nayi ko na mitaye
+    knownCount: 0,     // Cloudflare/cache mein asal bank kitna bara hai
+    cacheSavedAt: 0    // IndexedDB cache kab save hua tha
   };
   var pushTimer = null;
   var pushInFlight = false;
@@ -349,7 +364,8 @@
     if (cloud.state === 'loading') return '☁ ' + (cloud.message || 'Cloudflare se bank la raha hoon…') + warning;
     if (cloud.state === 'saving') return '☁ Bank Cloudflare par save ho raha hai…' + warning;
     if (cloud.state === 'cloud') {
-      return '☁ Bank Cloudflare par hai — ' + bank.length + ' sawal wahin se show ho rahe hain.' +
+      return '☁ Bank Cloudflare par hai — ' + bank.length + ' sawal show ho rahe hain.' +
+        (cloud.message ? ' ' + cloud.message : '') +
         (cloud.updatedAt ? ' Aakhri save: ' + new Date(cloud.updatedAt).toLocaleString() + '.' : '') + warning;
     }
     if (cloud.state === 'error') {
@@ -439,15 +455,136 @@
       JSON.stringify(sampleQuestions());
   }
 
+  /* ---------- IndexedDB cache (refresh par bank yahin se aata hai) ----------
+     Bara bank localStorage mein fit nahi hota, is liye asal cache
+     IndexedDB mein hai. Chhota bank localStorage mein bhi rehta hai
+     (purana rasta), aur META_KEY wali chhoti copy doosri tab ko
+     khabar deti hai ke bank badal gaya hai. */
+  var idbPromise = null;
+  function openIDB() {
+    if (idbPromise) return idbPromise;
+    idbPromise = new Promise(function (resolve) {
+      try {
+        if (!window.indexedDB) { resolve(null); return; }
+        var req = window.indexedDB.open(IDB_NAME, 1);
+        req.onupgradeneeded = function () {
+          try { req.result.createObjectStore(IDB_STORE); } catch (e) { /* pehle se hai */ }
+        };
+        req.onsuccess = function () { resolve(req.result); };
+        req.onerror = function () { resolve(null); };
+        req.onblocked = function () { resolve(null); };
+      } catch (e) { resolve(null); }
+    });
+    return idbPromise;
+  }
+
+  function idbPut(record) {
+    return openIDB().then(function (db) {
+      if (!db) return false;
+      return new Promise(function (resolve) {
+        try {
+          var tx = db.transaction(IDB_STORE, 'readwrite');
+          tx.objectStore(IDB_STORE).put(record, IDB_KEY);
+          tx.oncomplete = function () { resolve(true); };
+          tx.onerror = function () { resolve(false); };
+          tx.onabort = function () { resolve(false); };
+        } catch (e) { resolve(false); }
+      });
+    });
+  }
+
+  function idbGet() {
+    return openIDB().then(function (db) {
+      if (!db) return null;
+      return new Promise(function (resolve) {
+        try {
+          var req = db.transaction(IDB_STORE, 'readonly')
+            .objectStore(IDB_STORE).get(IDB_KEY);
+          req.onsuccess = function () { resolve(req.result || null); };
+          req.onerror = function () { resolve(null); };
+        } catch (e) { resolve(null); }
+      });
+    });
+  }
+
   var cacheWarned = false;
-  function saveLocalCache() {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(bank)); }
-    catch (e) {
-      if (!cacheWarned) {
+  var idbWriting = false;
+  var idbPending = null;
+  function writeCacheRecord(record) {
+    if (idbWriting) { idbPending = record; return; }
+    idbWriting = true;
+    idbPut(record).then(function (ok) {
+      idbWriting = false;
+      if (!ok && !cacheWarned && record.questions.length > 2000) {
         cacheWarned = true;
-        cloud.message = 'Is browser ki local copy save nahi hui (storage full hai) — asal bank Cloudflare par hai.';
+        cloud.message = 'Is browser ki copy save nahi hui — asal bank Cloudflare par hai, refresh par wahin se aayega.';
       }
+      // Meta tab likho jab IndexedDB copy tayyar ho, taake doosri
+      // tab purani copy na parh le.
+      try {
+        localStorage.setItem(META_KEY, JSON.stringify({
+          count: record.questions.length,
+          version: record.version,
+          updatedAt: record.updatedAt,
+          savedAt: record.savedAt
+        }));
+      } catch (e) { /* blocked */ }
+      if (idbPending) {
+        var next = idbPending;
+        idbPending = null;
+        writeCacheRecord(next);
+      }
+    });
+  }
+
+  function saveLocalCache() {
+    var record = {
+      questions: bank.slice(),
+      review: readReview(),
+      version: cloud.version,
+      updatedAt: cloud.updatedAt,
+      savedAt: Date.now()
+    };
+    cloud.cacheSavedAt = record.savedAt;
+    if (bank.length > cloud.knownCount) cloud.knownCount = bank.length;
+    // Chhota bank localStorage mein bhi; bara ho to purani chhoti
+    // copy hata do taake refresh par sample asal bank na lage.
+    try {
+      if (bank.length <= 2000) {
+        var text = JSON.stringify(bank);
+        if (text.length < 1500000) localStorage.setItem(STORAGE_KEY, text);
+        else localStorage.removeItem(STORAGE_KEY);
+      } else {
+        localStorage.removeItem(STORAGE_KEY);
+      }
+    } catch (e) {
+      try { localStorage.removeItem(STORAGE_KEY); } catch (e2) { /* blocked */ }
     }
+    writeCacheRecord(record);
+  }
+
+  // IndexedDB cache parho aur screen par lagao. Cloudflare se asal
+  // bank aa chuka ho ya owner ki local tabdeeli pending ho to cache
+  // usay nahi mitata. Wapas record (ya null) deta hai.
+  function loadCacheFromIDB() {
+    return idbGet().then(function (record) {
+      if (!record || !Array.isArray(record.questions)) return null;
+      var cached = validQuestions(record.questions);
+      if (!cached.length) return null;
+      if (cloud.dirty) return record;
+      if (cloud.ready && bank.length > 10) return record;
+      if (cached.length < bank.length) return record;
+      bank = cached;
+      if (record.review && typeof record.review === 'object') {
+        try { localStorage.setItem(REVIEW_STORAGE, JSON.stringify(record.review)); } catch (e) { /* blocked */ }
+      }
+      if (Number(record.version) > cloud.version) cloud.version = Number(record.version);
+      if (cached.length > cloud.knownCount) cloud.knownCount = cached.length;
+      if (record.updatedAt) cloud.updatedAt = record.updatedAt;
+      cloud.cacheSavedAt = Number(record.savedAt) || 0;
+      notifyUpdated();
+      return record;
+    }).catch(function () { return null; });
   }
 
   // Bank Cloudflare par bhejo (thoda ruk kar, taake lagatar changes
@@ -463,9 +600,20 @@
   }
 
   var allowEmptyOnce = false;
+  var allowShrinkOnce = false; // sirf owner ke confirm wale Load sample/Clear par
   function pushToCloud() {
     pushTimer = null;
     if (!hasAuth() || !cloud.ready) return Promise.resolve(false);
+    // Hifazat: asal bank bara ho aur local copy sample jitni chhoti
+    // reh gayi ho (refresh/cache masla) to woh Cloudflare par kabhi
+    // save na ho — pehle asal bank wapas lao.
+    if (bank.length <= 10 && cloud.knownCount > 100 &&
+        !allowEmptyOnce && !allowShrinkOnce) {
+      cloud.dirty = false;
+      setCloudState('error', 'Local copy chhoti reh gayi thi, asal bank (' +
+        cloud.knownCount + ' sawal) Cloudflare se wapas la raha hoon — kuch mita nahi.');
+      return syncFromCloud(false, true);
+    }
     if (pushInFlight) { pushAgain = true; return Promise.resolve(false); }
     pushInFlight = true;
     setCloudState('saving');
@@ -476,10 +624,13 @@
     })
       .then(function (json) {
         allowEmptyOnce = false;
+        allowShrinkOnce = false;
         cloud.version = Number(json.version) || cloud.version;
         cloud.updatedAt = json.updatedAt || cloud.updatedAt;
         cloud.lastSyncAt = Date.now();
+        cloud.knownCount = bank.length;
         cloud.dirty = bank.length !== sentCount;
+        saveLocalCache(); // cache ka version/waqt bhi taza rahe
         setCloudState('cloud', json.rejected
           ? json.rejected + ' ghalat sawal Cloudflare par save nahi hue (question/options/correct check karein).'
           : '');
@@ -515,6 +666,7 @@
       });
       bank = merged.slice(0, CLOUD_CAP);
       cloud.version = Number(json.version) || 0;
+      cloud.knownCount = bank.length;
       saveLocalCache();
       notifyUpdated();
       return pushToCloud();
@@ -540,7 +692,7 @@
   var githubImportPromise = null;
   var githubImportRetries = 0;
   function waitForImportedBank(triesLeft) {
-    return syncFromCloud(true).then(function () {
+    return syncFromCloud(true, true).then(function () {
       if (bank.length > 10) { githubImportRetries = 0; return true; }
       if (triesLeft <= 1) {
         setCloudState('error', 'MCQs import ho gaye hain lekin Cloudflare se show honay mein der ho rahi hai — thodi der baad Bank screen par ☁ refresh dabayen.');
@@ -584,7 +736,7 @@
         githubImportRetries++;
         if (githubImportRetries <= 3 && bank.length <= 10) {
           setCloudState('error', 'MCQs import nahi hue: ' + err.message + ' — 15 second baad khud dobara koshish hogi.');
-          setTimeout(function () { if (bank.length <= 10) syncFromCloud(); }, 15000);
+          setTimeout(function () { if (bank.length <= 10) syncFromCloud(false, true); }, 15000);
         } else {
           setCloudState('error', 'MCQs import nahi hue: ' + err.message + ' — Bank screen par ☁ refresh dabayen.');
         }
@@ -600,20 +752,46 @@
   // Cloudflare se bank lao aur show karo. Cloudflare khaali ho aur
   // is browser mein asal bank ho to pehli dafa wohi bank Cloudflare
   // par chala jata hai (migration) — sample set nahi bheja jata.
-  function syncFromCloud(skipImport) {
+  // Refresh fix: ek waqt mein sirf ek sync chalti hai (pehle load
+  // aur unlock dono alag alag poora bank download karte thay),
+  // fail ho to khud dobara koshish hoti hai, aur IndexedDB cache
+  // taza ho to refresh par poora bank dobara download nahi hota —
+  // cache wala bank hi show rehta hai.
+  var syncInFlight = null;
+  var syncRetries = 0;
+  var initialLoadPromise = null;
+  var initialSettled = false;
+  function syncFromCloud(skipImport, force) {
     if (!hasAuth()) {
       setCloudState('local');
       return Promise.resolve(false);
     }
+    // Force wali sync hamesha nayi chalti hai: import ke baad wala
+    // intezar isi par hai, warna woh pehli sync ka intezar karta
+    // rahega jo khud import ka intezar kar rahi hai (deadlock).
+    if (syncInFlight && !force) return syncInFlight;
+    if (!force && initialLoadPromise && !initialSettled) {
+      return initialLoadPromise;
+    }
+    if (!force && cloud.ready && bank.length > 10 &&
+        Date.now() - cloud.lastSyncAt < 120000) {
+      return Promise.resolve(true); // taza cache/sync — dobara download nahi
+    }
     setCloudState('loading');
     var seq = ++cloud.syncSeq;
-    return workerBankCall('GET')
+    var wrapped;
+    wrapped = workerBankCall('GET')
       .then(function (json) {
         if (seq !== cloud.syncSeq) return false; // purani response
         var firstLoad = !cloud.ready;
         cloud.ready = true;
+        syncRetries = 0;
         if (json.exists) {
+          var prevVersion = cloud.version;
           cloud.version = Number(json.version) || 0;
+          if ((json.questions || []).length > cloud.knownCount) {
+            cloud.knownCount = json.questions.length;
+          }
           if (cloud.dirty && !firstLoad) {
             // Local tabdeeli abhi save nahi hui — cloud copy usay
             // nahi mitayegi; pehle local save hoga (409 par merge).
@@ -628,9 +806,29 @@
           if ((json.questions || []).length <= 10) {
             // Import ke baad KV der se show kare to purana 10 wala
             // bank local par na likho — intezar wala rasta chalega.
+            // IndexedDB cache mein asal bank ho to wohi show rahega.
+            if (bank.length > 10 && Number(json.version) > prevVersion) {
+              // Doosri device par owner ne confirm karke bank
+              // chhota/clear kiya hai (version aage hai) — wohi mano,
+              // purani cache wapas na lao.
+              bank = validQuestions(json.questions);
+              cloud.knownCount = bank.length;
+              cloud.updatedAt = json.updatedAt || '';
+              cloud.lastSyncAt = Date.now();
+              saveLocalCache();
+              setCloudState('cloud');
+              return true;
+            }
+            if (bank.length > 10) {
+              cloud.lastSyncAt = Date.now();
+              setCloudState('cloud',
+                'Is browser ki copy show ho rahi hai — Cloudflare par naya bank show honay mein der ho rahi hai.');
+              return true;
+            }
             return skipImport ? false : importFromGithub();
           }
           bank = validQuestions(json.questions);
+          cloud.knownCount = bank.length;
           if (json.review && typeof json.review === 'object') {
             try { localStorage.setItem(REVIEW_STORAGE, JSON.stringify(json.review)); } catch (e) { /* blocked */ }
           }
@@ -644,25 +842,43 @@
         cloud.updatedAt = '';
         if (bank.length && !isSampleOnly()) return pushToCloud();
         return skipImport ? false : importFromGithub();
-        cloud.lastSyncAt = Date.now();
-        setCloudState('cloud');
-        return true;
       })
       .catch(function (err) {
         // ready nahi hota: jab tak Cloudflare bank parha na jaye,
         // local copy us par nahi bheji jati (asal bank mit sakta tha).
-        // Bank screen dobara khulne / Refresh par phir koshish hogi.
+        // IndexedDB cache wala bank screen par rehta hai, aur sync
+        // khud dobara koshish karti hai (zyada se zyada 3 dafa).
         cloud.lastSyncAt = Date.now();
-        setCloudState('error', err.message);
+        syncRetries++;
+        if (syncRetries <= 3) {
+          setCloudState('error', err.message +
+            ' — 15 second baad khud dobara koshish hogi.' +
+            (bank.length > 10 ? ' Bank is browser ki copy se show ho raha hai.' : ''));
+          setTimeout(function () {
+            if (hasAuth() && cloud.state === 'error') syncFromCloud(false, true);
+          }, 15000);
+        } else {
+          setCloudState('error', err.message +
+            (bank.length > 10 ? ' Bank is browser ki copy se show ho raha hai.' : ''));
+        }
         return false;
+      })
+      .then(function (ok) {
+        if (syncInFlight === wrapped) syncInFlight = null;
+        return ok;
       });
+    syncInFlight = wrapped;
+    return wrapped;
   }
 
-  // Bank screen khulne par: aakhri sync ko minute se zyada ho gaya
-  // ho to Cloudflare se taza bank le ao (doosri device ki tabdeeli).
+  // Bank screen khulne par: aakhri sync ko 2 minute se zyada ho
+  // gaya ho, ya pichli sync fail hui ho, to Cloudflare se taza
+  // bank le ao (doosri device ki tabdeeli).
   function syncIfStale() {
     if (!hasAuth() || cloud.state === 'loading' || cloud.state === 'saving') return;
-    if (Date.now() - cloud.lastSyncAt > 60000) syncFromCloud();
+    if (cloud.state === 'error' || Date.now() - cloud.lastSyncAt > 120000) {
+      syncFromCloud(false, true);
+    }
   }
 
   function load() {
@@ -673,9 +889,36 @@
         if (Array.isArray(parsed)) bank = validQuestions(parsed);
       }
     } catch (e) { bank = []; }
-    // Cache foran show hota hai; asal bank Cloudflare se aa kar
-    // us ki jagah le leta hai (event se screen refresh ho jati hai).
-    if (hasAuth()) syncFromCloud();
+    // Browser ko kaho ke is site ka data (IndexedDB bank cache)
+    // khud saaf na kare.
+    try {
+      if (navigator.storage && navigator.storage.persist) {
+        navigator.storage.persist().catch(function () { /* ignore */ });
+      }
+    } catch (e) { /* ignore */ }
+    // Pehle IndexedDB cache (refresh par bank foran show), phir
+    // zaroorat ho to Cloudflare check peeche chalta hai.
+    initialSettled = false;
+    initialLoadPromise = loadCacheFromIDB().then(function (record) {
+      initialSettled = true;
+      if (!hasAuth()) {
+        setCloudState('local');
+        return false;
+      }
+      var cacheAge = record && record.savedAt
+        ? Date.now() - Number(record.savedAt) : Infinity;
+      if (record && bank.length > 10 && cacheAge < 120000 && !cloud.dirty) {
+        // Taza cache hai — refresh par poora bank dobara download
+        // karne ki zaroorat nahi. Bank screen khulne par ya
+        // cloud refresh dabane par Cloudflare se taza check hoga.
+        cloud.ready = true;
+        cloud.lastSyncAt = Number(record.savedAt) || Date.now();
+        setCloudState('cloud',
+          'Is browser ki taza copy show ho rahi hai — asal bank Cloudflare par hai.');
+        return true;
+      }
+      return syncFromCloud(false, true);
+    });
     return bank.slice();
   }
 
@@ -684,15 +927,21 @@
     scheduleCloudPush();
   }
 
-  // Multi-tab: doosri tab ne bank badla to local cache se dobara
-  // parho — Cloudflare ko dobara nahi bulana (woh tab khud save
-  // kar rahi hai), warna har tabdeeli par sync ka shor hoga.
+  // Multi-tab: doosri tab ne bank badla to cache se dobara parho —
+  // Cloudflare ko dobara nahi bulana (woh tab khud save kar rahi
+  // hai), warna har tabdeeli par sync ka shor hoga.
   function reloadLocal() {
-    try {
-      var raw = localStorage.getItem(STORAGE_KEY);
-      var parsed = raw ? JSON.parse(raw) : [];
-      bank = Array.isArray(parsed) ? validQuestions(parsed) : [];
-    } catch (e) { /* purana bank barqarar */ }
+    loadCacheFromIDB().then(function (record) {
+      if (record) return;
+      try {
+        var raw = localStorage.getItem(STORAGE_KEY);
+        var parsed = raw ? JSON.parse(raw) : [];
+        if (Array.isArray(parsed) && parsed.length) {
+          bank = validQuestions(parsed);
+          notifyUpdated();
+        }
+      } catch (e) { /* purana bank barqarar */ }
+    });
     return bank.slice();
   }
 
@@ -741,12 +990,14 @@
   }
 
   function loadSample() {
+    allowShrinkOnce = true; // owner confirm karke sample lagata hai
+    cloud.knownCount = 10;
     bank = sampleQuestions();
     save();
     return bank.slice();
   }
 
-  function clear() { bank = []; allowEmptyOnce = true; save(); }
+  function clear() { bank = []; allowEmptyOnce = true; allowShrinkOnce = true; cloud.knownCount = 0; save(); }
 
   function add(q) { bank.push(normalizeQuestion(q)); save(); return bank.slice(); }
 
@@ -913,6 +1164,9 @@
     pick: pick,
     sampleCSV: function () { return questionsToCSV(sampleQuestions()); },
     syncFromCloud: syncFromCloud,
+    whenCacheLoaded: function () {
+      return initialLoadPromise || Promise.resolve(false);
+    },
     syncIfStale: syncIfStale,
     pushToCloud: pushToCloud,
     cloudStatusText: cloudStatusText,

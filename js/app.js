@@ -2882,7 +2882,7 @@
     });
     if ($('bankCloudRefreshBtn')) {
       $('bankCloudRefreshBtn').addEventListener('click', function () {
-        Bank.syncFromCloud().then(function (ok) {
+        Bank.syncFromCloud(false, true).then(function (ok) {
           toast(ok ? 'Bank Cloudflare se aa gaya — ' + Bank.count + ' sawal.'
                    : 'Cloudflare bank nahi aaya. ' + Bank.cloudStatusText());
         });
@@ -3080,7 +3080,7 @@
     var formOpen = $('addQuestionCard') && !$('addQuestionCard').hidden;
     var changed = false;
 
-    if (keys['one-studio-web-bank-v1'] && !renderRunning && !formOpen) {
+    if ((keys['one-studio-web-bank-v1'] || keys['one-studio-web-bank-meta-v1']) && !renderRunning && !formOpen) {
       Bank.reloadLocal();
       exactQuestions = null;
       changed = true;
@@ -3089,7 +3089,7 @@
     if (keys[REVIEW_KEY]) { cachedReviewMap = null; changed = true; }
     if (keys[CHECKS_KEY]) { cachedAiMap = null; changed = true; }
     if (keys[SELECTION_KEY] || keys[REVIEW_KEY] || keys[CHECKS_KEY] ||
-        keys['one-studio-web-bank-v1']) {
+        keys['one-studio-web-bank-v1'] || keys['one-studio-web-bank-meta-v1']) {
       guardCache = {};
       statusCache = (typeof WeakMap !== 'undefined') ? new WeakMap() : null;
     }
