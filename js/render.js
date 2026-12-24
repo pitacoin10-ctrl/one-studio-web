@@ -1850,7 +1850,9 @@
     ctx.font = fontStr(800, 150);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(state.phase === 'countdown' ? String(Math.ceil(state.countdownLeft)) : q.correct, cx, cy + 6);
+    ctx.fillText(state.phase === 'countdown'
+      ? String(Math.ceil(state.countdownLeft))
+      : (state.phase === 'answer' ? letterFor(LETTERS.indexOf(q.correct)) : '?'), cx, cy + 6);
     ctx.textBaseline = 'alphabetic';
     // Options 2x2 below the ring.
     var gw = (W - 112 - 28) / 2, gh = 220;

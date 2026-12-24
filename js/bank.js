@@ -50,7 +50,7 @@
           if (text[i + 1] === '"') { field += '"'; i += 2; }
           else { inQuotes = false; i++; }
         } else { field += c; i++; }
-      } else if (c === '"') {
+      } else if (c === '"' && field === '') {
         inQuotes = true; i++;
       } else if (c === ',') {
         row.push(field); field = ''; i++;
@@ -71,6 +71,7 @@
 
   function csvEscape(value) {
     value = value == null ? '' : String(value);
+    if (/^[=+\-@\t]/.test(value)) value = "'" + value; // Excel formula na bane
     if (/[",\n\r]/.test(value)) return '"' + value.replace(/"/g, '""') + '"';
     return value;
   }
@@ -91,7 +92,10 @@
       objective: textField(q.objective),
       question: textField(q.question),
       options: Array.isArray(q.options) ? q.options.map(textField) : [],
-      correct: textField(q.correct).toUpperCase().charAt(0),
+      correct: (function () {
+        var m = textField(q.correct).toUpperCase().match(/^([A-D])[).]?$/);
+        return m ? m[1] : '';
+      })(),
       explanation: textField(q.explanation),
       source: textField(q.source),
       formulanames: textField(q.formulanames),
@@ -112,13 +116,14 @@
     return String(text == null ? '' : text)
       .normalize('NFKC')
       .toLowerCase()
-      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .replace(/[^\p{L}\p{N}=\u2261+\-]+/gu, ' ')
       .trim()
       .replace(/\s+/g, ' ');
   }
 
   function dedupeKey(q) {
-    return [normalizeForKey(q.question)]
+    return [normalizeForKey(q.domain || q.certificate), normalizeForKey(q.classLevel),
+      normalizeForKey(q.question)]
       .concat((q.options || []).map(normalizeForKey))
       .concat([String(q.correct || '').toUpperCase()])
       .join('\u0001');
@@ -151,11 +156,16 @@
       };
       var q = get('question');
       if (!q) continue; // skip blank lines
-      var correct = get('correct').toUpperCase().replace(/[^A-D]/g, '').charAt(0);
-      if (!correct) { errors.push('Row ' + (r + 1) + ': no valid correct letter (A–D), skipped.'); continue; }
+      var correctMatch = get('correct').toUpperCase().match(/^([A-D])[).]?$/);
+      var correct = correctMatch ? correctMatch[1] : '';
+      if (!correct) { errors.push('Row ' + (r + 1) + ': correct sirf A, B, C ya D ho (masalan "Answer: B" nahi chalega), skipped.'); continue; }
+      if (q.length > 3000) { errors.push('Row ' + (r + 1) + ': question 3000 huroof se lamba hai, skipped.'); continue; }
       var options = [get('option_a'), get('option_b'), get('option_c'), get('option_d')];
       if (options.some(function (o) { return !o; })) {
         errors.push('Row ' + (r + 1) + ': missing option text, skipped.'); continue;
+      }
+      if (options.some(function (o) { return o.length > 1000; })) {
+        errors.push('Row ' + (r + 1) + ': ek option 1000 huroof se lamba hai, skipped.'); continue;
       }
       questions.push(normalizeQuestion({
         certificate: get('certificate'),
@@ -291,7 +301,10 @@
     updatedAt: '',   // Cloudflare par aakhri save ka waqt
     ready: false,    // pehla Cloudflare load khatam ho gaya
     lastSyncAt: 0,
-    dirtyWhileLoading: false
+    dirtyWhileLoading: false,
+    version: 0,        // Cloudflare bank ka version (race hifazat)
+    dirty: false,      // local tabdeeli jo abhi cloud save nahi hui
+    syncSeq: 0         // purani sync response nayi ko na mitaye
   };
   var pushTimer = null;
   var pushInFlight = false;
@@ -299,6 +312,13 @@
 
   function getPassword() {
     try { return localStorage.getItem(PASSWORD_STORAGE) || ''; } catch (e) { return ''; }
+  }
+  // Password-yaad: valid token ho to password ki zaroorat nahi.
+  function hasAuth() {
+    var token = '';
+    try { token = localStorage.getItem(TOKEN_STORAGE) || ''; } catch (e) { /* blocked */ }
+    var exp = Number(String(token).split('.')[0]);
+    return (isFinite(exp) && exp > Date.now()) || Boolean(getPassword());
   }
 
   function notifyUpdated() {
@@ -323,8 +343,8 @@
 
   function cloudStatusText() {
     var warning = capWarning();
-    if (!getPassword()) {
-      return '☁ Bank abhi sirf is browser mein hai. Settings mein voice password likhein — phir bank Cloudflare par save hoga aur wahin se show hoga.' + warning;
+    if (!hasAuth()) {
+      return '☁ Bank abhi sirf is browser mein hai. Page refresh karke password likhein — phir bank Cloudflare par save hoga aur wahin se show hoga.' + warning;
     }
     if (cloud.state === 'loading') return '☁ Cloudflare se bank la raha hoon…' + warning;
     if (cloud.state === 'saving') return '☁ Bank Cloudflare par save ho raha hai…' + warning;
@@ -342,7 +362,11 @@
   function workerLogin() {
     var cached = '';
     try { cached = localStorage.getItem(TOKEN_STORAGE) || ''; } catch (e) { /* blocked */ }
-    if (cached) return Promise.resolve(cached);
+    var exp = Number(String(cached).split('.')[0]);
+    if (cached && isFinite(exp) && exp > Date.now()) return Promise.resolve(cached);
+    if (!getPassword()) {
+      return Promise.reject(new Error('Login khatam ho gaya hai — page refresh karke password likhein.'));
+    }
     return fetch(WORKER_URL + '/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -350,7 +374,7 @@
     }).then(function (resp) {
       return resp.json().catch(function () { return {}; }).then(function (json) {
         if (!resp.ok || !json.token) throw new Error(json.error || ('Login HTTP ' + resp.status));
-        try { localStorage.setItem(TOKEN_STORAGE, json.token); } catch (e) { /* blocked */ }
+        try { localStorage.setItem(TOKEN_STORAGE, json.token); localStorage.removeItem(PASSWORD_STORAGE); } catch (e) { /* blocked */ }
         return json.token;
       });
     });
@@ -386,7 +410,9 @@
     if (!Array.isArray(list)) return [];
     return list
       .filter(function (q) {
-        return q && q.question && Array.isArray(q.options) && q.options.length === 4 && q.correct;
+        return q && q.question && Array.isArray(q.options) && q.options.length === 4 &&
+          /^[A-D][).]?$/i.test(String(q.correct || '').trim()) &&
+          q.options.every(function (o) { return String(o || '').trim(); });
       })
       .map(normalizeQuestion);
   }
@@ -413,8 +439,15 @@
       JSON.stringify(sampleQuestions());
   }
 
+  var cacheWarned = false;
   function saveLocalCache() {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(bank)); } catch (e) { /* storage full/blocked */ }
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(bank)); }
+    catch (e) {
+      if (!cacheWarned) {
+        cacheWarned = true;
+        cloud.message = 'Is browser ki local copy save nahi hui (storage full hai) — asal bank Cloudflare par hai.';
+      }
+    }
   }
 
   // Bank Cloudflare par bhejo (thoda ruk kar, taake lagatar changes
@@ -422,27 +455,45 @@
   // pehle push nahi hota — warna khaali/sample local copy asal
   // Cloudflare bank ko mita sakti thi.
   function scheduleCloudPush() {
-    if (!getPassword()) return;
+    cloud.dirty = true;
+    if (!hasAuth()) return;
     if (!cloud.ready) { cloud.dirtyWhileLoading = true; return; }
     if (pushTimer) clearTimeout(pushTimer);
     pushTimer = setTimeout(pushToCloud, 800);
   }
 
+  var allowEmptyOnce = false;
   function pushToCloud() {
     pushTimer = null;
-    if (!getPassword() || !cloud.ready) return Promise.resolve(false);
+    if (!hasAuth() || !cloud.ready) return Promise.resolve(false);
     if (pushInFlight) { pushAgain = true; return Promise.resolve(false); }
     pushInFlight = true;
     setCloudState('saving');
-    return workerBankCall('POST', { questions: bank, review: readReview() })
+    var sentCount = bank.length;
+    return workerBankCall('POST', {
+      questions: bank, review: readReview(),
+      baseVersion: cloud.version, allowEmpty: allowEmptyOnce
+    })
       .then(function (json) {
+        allowEmptyOnce = false;
+        cloud.version = Number(json.version) || cloud.version;
         cloud.updatedAt = json.updatedAt || cloud.updatedAt;
         cloud.lastSyncAt = Date.now();
-        setCloudState('cloud');
+        cloud.dirty = bank.length !== sentCount;
+        setCloudState('cloud', json.rejected
+          ? json.rejected + ' ghalat sawal Cloudflare par save nahi hue (question/options/correct check karein).'
+          : '');
+        if (cloud.dirty) scheduleCloudPush();
         return true;
       })
       .catch(function (err) {
-        setCloudState('error', err.message);
+        if (err.status === 409) {
+          // Doosri device ne save kiya tha: taza bank la kar local
+          // sawal us mein mila do, phir dobara save — kuch mitay nahi.
+          pushInFlight = false;
+          return mergeFromCloudThenPush();
+        }
+        setCloudState('error', err.message + ' Local tabdeeli is browser mein mehfooz hai, dobara koshish hogi.');
         return false;
       })
       .then(function (ok) {
@@ -452,20 +503,49 @@
       });
   }
 
+  function mergeFromCloudThenPush() {
+    return workerBankCall('GET').then(function (json) {
+      var cloudQs = validQuestions(json.questions);
+      var seen = {};
+      cloudQs.forEach(function (q) { seen[dedupeKey(q)] = true; });
+      var merged = cloudQs.slice();
+      bank.forEach(function (q) {
+        var key = dedupeKey(q);
+        if (!seen[key]) { seen[key] = true; merged.push(q); }
+      });
+      bank = merged.slice(0, CLOUD_CAP);
+      cloud.version = Number(json.version) || 0;
+      saveLocalCache();
+      notifyUpdated();
+      return pushToCloud();
+    }).catch(function (err) {
+      setCloudState('error', err.message);
+      return false;
+    });
+  }
+
   // Cloudflare se bank lao aur show karo. Cloudflare khaali ho aur
   // is browser mein asal bank ho to pehli dafa wohi bank Cloudflare
   // par chala jata hai (migration) — sample set nahi bheja jata.
   function syncFromCloud() {
-    if (!getPassword()) {
+    if (!hasAuth()) {
       setCloudState('local');
       return Promise.resolve(false);
     }
     setCloudState('loading');
+    var seq = ++cloud.syncSeq;
     return workerBankCall('GET')
       .then(function (json) {
+        if (seq !== cloud.syncSeq) return false; // purani response
         var firstLoad = !cloud.ready;
         cloud.ready = true;
         if (json.exists) {
+          cloud.version = Number(json.version) || 0;
+          if (cloud.dirty && !firstLoad) {
+            // Local tabdeeli abhi save nahi hui — cloud copy usay
+            // nahi mitayegi; pehle local save hoga (409 par merge).
+            return pushToCloud();
+          }
           if (firstLoad && cloud.dirtyWhileLoading && bank.length && !isSampleOnly()) {
             // Load ke doran owner ne local bank badal diya tha —
             // usi ko Cloudflare par bhejo, purana wapas na lao.
@@ -502,7 +582,7 @@
   // Bank screen khulne par: aakhri sync ko minute se zyada ho gaya
   // ho to Cloudflare se taza bank le ao (doosri device ki tabdeeli).
   function syncIfStale() {
-    if (!getPassword() || cloud.state === 'loading' || cloud.state === 'saving') return;
+    if (!hasAuth() || cloud.state === 'loading' || cloud.state === 'saving') return;
     if (Date.now() - cloud.lastSyncAt > 60000) syncFromCloud();
   }
 
@@ -516,7 +596,7 @@
     } catch (e) { bank = []; }
     // Cache foran show hota hai; asal bank Cloudflare se aa kar
     // us ki jagah le leta hai (event se screen refresh ho jati hai).
-    if (getPassword()) syncFromCloud();
+    if (hasAuth()) syncFromCloud();
     return bank.slice();
   }
 
@@ -543,13 +623,19 @@
       var base = mode === 'replace' ? [] : bank.slice();
       var seen = {};
       base.forEach(function (q) { seen[dedupeKey(q)] = true; });
+      var overCap = 0;
       result.questions.forEach(function (q) {
         var key = dedupeKey(q);
         if (seen[key]) { duplicates++; return; }
+        if (base.length >= CLOUD_CAP) { overCap++; return; }
         seen[key] = true;
         base.push(q);
         added++;
       });
+      if (overCap) {
+        result.errors.push('Bank ki hadd ' + CLOUD_CAP + ' sawal hai — ' + overCap +
+          ' sawal import nahi hue. Pehle kuch sawal delete karein ya alag bank rakhein.');
+      }
       bank = base;
       save();
     }
@@ -569,7 +655,7 @@
     return bank.slice();
   }
 
-  function clear() { bank = []; save(); }
+  function clear() { bank = []; allowEmptyOnce = true; save(); }
 
   function add(q) { bank.push(normalizeQuestion(q)); save(); return bank.slice(); }
 
@@ -600,14 +686,19 @@
   function markUsed(questions) {
     if (!Array.isArray(questions) || !questions.length) return 0;
     var wanted = {};
+    var wantedText = {};
     questions.forEach(function (q) {
-      var key = normalizeForKey(typeof q === 'string' ? q : q && q.question);
-      if (key) wanted[key] = true;
+      if (typeof q === 'string') {
+        var tk = normalizeForKey(q);
+        if (tk) wantedText[tk] = true;
+      } else if (q && q.question) {
+        wanted[dedupeKey(normalizeQuestion(q))] = true;
+      }
     });
     var now = new Date().toISOString();
     var marked = 0;
     bank.forEach(function (q) {
-      if (!wanted[normalizeForKey(q.question)]) return;
+      if (!wanted[dedupeKey(q)] && !wantedText[normalizeForKey(q.question)]) return;
       q.usedCount = (parseInt(q.usedCount, 10) || 0) + 1;
       q.lastUsedAt = now;
       marked++;
@@ -673,7 +764,7 @@
     var wantChapter = normalizeFilter(filters.chapter);
     var pool = bank.filter(function (q) {
       if (topic && topic !== 'All topics' &&
-          (q.domain || q.certificate || 'General') !== topic) return false;
+          normalizeForKey(q.domain || q.certificate || 'General') !== normalizeForKey(topic)) return false;
       if (wantClass && normalizeFilter(q.classLevel) !== wantClass) return false;
       if (wantSubject && normalizeFilter(q.subject) !== wantSubject) return false;
       if (wantChapter && normalizeFilter(q.chapter) !== wantChapter) return false;
@@ -708,7 +799,8 @@
     } else if (shuffle) {
       pool = shuffleInPlace(pool.slice());
     }
-    return pool.slice(0, Math.max(1, count || 10));
+    var n = parseInt(count, 10);
+    return pool.slice(0, Math.max(1, isNaN(n) ? 10 : n));
   }
 
   window.OneStudioBank = {

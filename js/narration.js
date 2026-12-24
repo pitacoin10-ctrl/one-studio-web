@@ -325,6 +325,10 @@
 
     // Raw math symbols become words.
     out = out
+      .replace(/\s*(?:->|→|⟶)\s*/g, ' gives ')
+      .replace(/\^\s*2\b/g, ' squared')
+      .replace(/\^\s*3\b/g, ' cubed')
+      .replace(/\^\s*/g, ' to the power ')
       .replace(/√\s*/g, 'square root of ')
       .replace(/\s*×\s*/g, ' times ')
       .replace(/\s*÷\s*/g, ' divided by ')

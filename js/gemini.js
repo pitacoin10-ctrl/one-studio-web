@@ -96,24 +96,75 @@
       localStorage.removeItem(TOKEN_STORAGE);
     } catch (e) { /* blocked */ }
   }
-  // Voice is available when the Worker password is set, or a backup key is.
-  function hasVoice() { return Boolean(getPassword() || getKey()); }
+  // Password-yaad (owner order 2026-12-24): jis browser par aik dafa
+  // password lag jaye, dobara na mange. Plain password browser mein
+  // NAHI rakha jata — sirf Cloudflare ka 180-din token rehta hai,
+  // jo har app khulne par /refresh se aage barh jata hai.
+  function getToken() {
+    try { return localStorage.getItem(TOKEN_STORAGE) || ''; } catch (e) { return ''; }
+  }
+  function tokenExpiry(token) {
+    var exp = Number(String(token || '').split('.')[0]);
+    return isFinite(exp) ? exp : 0;
+  }
+  function hasValidToken() { return tokenExpiry(getToken()) > Date.now(); }
+  function hasAuth() { return hasValidToken() || Boolean(getPassword()); }
+  function clearAuth() {
+    try {
+      localStorage.removeItem(TOKEN_STORAGE);
+      localStorage.removeItem(PASSWORD_STORAGE);
+    } catch (e) { /* blocked */ }
+  }
+  // Voice is available with the remembered login, a typed password,
+  // or a backup key.
+  function hasVoice() { return Boolean(hasAuth() || getKey()); }
 
-  function workerLogin() {
-    var cached = '';
-    try { cached = localStorage.getItem(TOKEN_STORAGE) || ''; } catch (e) { /* blocked */ }
-    if (cached) return Promise.resolve(cached);
+  function loginWithPassword(password) {
     return fetch(WORKER_URL + '/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ password: getPassword() })
+      body: JSON.stringify({ password: password })
     }).then(function (resp) {
       return resp.json().catch(function () { return {}; }).then(function (json) {
-        if (!resp.ok || !json.token) throw new Error(json.error || ('Voice login HTTP ' + resp.status));
+        if (!resp.ok || !json.token) {
+          var err = new Error(json.error || ('Voice login HTTP ' + resp.status));
+          err.status = resp.status;
+          throw err;
+        }
+        try {
+          localStorage.setItem(TOKEN_STORAGE, json.token);
+          // Plain password browser se hata do — token hi yaad hai.
+          localStorage.removeItem(PASSWORD_STORAGE);
+        } catch (e) { /* blocked */ }
+        return json.token;
+      });
+    });
+  }
+
+  function refreshToken() {
+    var token = getToken();
+    if (!token) return Promise.reject(new Error('No saved login.'));
+    return fetch(WORKER_URL + '/refresh', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token }
+    }).then(function (resp) {
+      return resp.json().catch(function () { return {}; }).then(function (json) {
+        if (!resp.ok || !json.token) {
+          var err = new Error(json.error || ('Refresh HTTP ' + resp.status));
+          err.status = resp.status;
+          throw err;
+        }
         try { localStorage.setItem(TOKEN_STORAGE, json.token); } catch (e) { /* blocked */ }
         return json.token;
       });
     });
+  }
+
+  function workerLogin() {
+    if (hasValidToken()) return Promise.resolve(getToken());
+    var pw = getPassword();
+    if (pw) return loginWithPassword(pw); // purana plain password token mein badal jata hai
+    return Promise.reject(new Error('Login khatam ho gaya hai — page refresh karke password likhein.'));
   }
 
   /* Separate Gemini keys per language/topic (owner order 2026-12-24):
@@ -123,7 +174,7 @@
      (english/urdu), then the Worker's default secret key. */
   function slugifySlot(name) {
     return String(name || '').trim().toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+      .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '');
   }
 
   function workerCall(path, options) {
@@ -160,19 +211,27 @@
   // -> { slots: [{slot, hint, updatedAt}], defaultKey: bool }
   function listKeys() { return workerCall('/keys'); }
   function saveKey(slot, key) {
-    return workerCall('/keys', { method: 'POST', body: { slot: slot, key: key } });
+    return workerCall('/keys', { method: 'POST', body: { slot: slugifySlot(slot), key: key } });
   }
   function deleteKey(slot) {
-    return workerCall('/keys?slot=' + encodeURIComponent(slot), { method: 'DELETE' });
+    return workerCall('/keys?slot=' + encodeURIComponent(slugifySlot(slot)), { method: 'DELETE' });
   }
 
   function workerTtsOnce(body, token) {
     return fetch(WORKER_URL + '/tts', {
       method: 'POST',
+      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout
+        ? AbortSignal.timeout(180000) : undefined,
       headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
       body: JSON.stringify(body)
     }).then(function (resp) {
-      if (resp.ok) return resp.blob();
+      if (resp.ok) {
+        return resp.blob().then(function (blob) {
+          blob.keyBox = resp.headers.get('X-Key-Box') || '';
+          blob.model = resp.headers.get('X-Model') || '';
+          return blob;
+        });
+      }
       return resp.json().catch(function () { return {}; }).then(function (json) {
         var err = new Error(json.error || ('Voice server HTTP ' + resp.status));
         err.status = resp.status;
@@ -219,9 +278,21 @@
 
   function pcmToWavBlob(base64) {
     var binary = atob(base64);
-    var len = binary.length;
-    var bytes = new Uint8Array(len);
-    for (var i = 0; i < len; i++) bytes[i] = binary.charCodeAt(i);
+    var bytes = new Uint8Array(binary.length);
+    for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    // Kuch models WAV container dete hain — asal PCM hissa nikalo,
+    // warna double header se awaz kharab hoti hai.
+    if (bytes.length > 44 && bytes[0] === 0x52 && bytes[1] === 0x49) {
+      var dv = new DataView(bytes.buffer);
+      var off = 12;
+      while (off + 8 <= bytes.length) {
+        var id = String.fromCharCode(bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]);
+        var size = dv.getUint32(off + 4, true);
+        if (id === 'data') { bytes = bytes.slice(off + 8, off + 8 + size); break; }
+        off += 8 + size + (size % 2);
+      }
+    }
+    var len = bytes.length;
     // 16-bit PCM mono, 24000 Hz.
     var header = new ArrayBuffer(44);
     var view = new DataView(header);
@@ -244,10 +315,12 @@
 
   function synthesizeOnce(text, model, voice, apiKey) {
     var url = 'https://generativelanguage.googleapis.com/v1beta/models/' +
-      encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(apiKey);
+      encodeURIComponent(model) + ':generateContent';
     return fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout
+        ? AbortSignal.timeout(180000) : undefined,
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
       body: JSON.stringify({
         contents: [{ parts: [model.indexOf('gemini-3.8') === 0
           ? { text: text, speechMetadata: { style: voiceStyleFor(text) } }
@@ -300,7 +373,7 @@
   function isBatchUnsupportedError(err) {
     if (!err) return false;
     var status = err.upstreamStatus || err.status || 0;
-    return (status === 400 || status === 404 || status === 501) &&
+    return (status === 404 || status === 501) &&
       /batch|segment|unsupported|not supported/i.test(String(err.message || ''));
   }
   function boxNameFor(opts, err) {
@@ -308,7 +381,7 @@
     if (opts && opts.apiKey) return 'backup key';
     if (opts && opts.slot) return opts.slot;
     if (opts && opts.fallbackSlot) return opts.fallbackSlot;
-    return getPassword() ? 'default' : 'backup key';
+    return hasAuth() ? 'default' : 'backup key';
   }
   function decorateError(err, opts, model) {
     var box = boxNameFor(opts, err);
@@ -355,7 +428,7 @@
   function synthesizeOneText(text, opts) {
     opts = opts || {};
     var apiKey = opts.apiKey || getKey();
-    var useWorker = !opts.apiKey && Boolean(getPassword());
+    var useWorker = !opts.apiKey && hasAuth();
     if (!useWorker && !apiKey) {
       return Promise.reject(new Error('No voice set — add the voice password in Settings, or render silent.'));
     }
@@ -379,7 +452,12 @@
         blob.attempts = attempt;
         return blob;
       }).catch(function (err) {
-        if (attempt < models.length) return next();
+        // Quota (429) ya 400/401/403 par agla model bhi wohi jawab
+        // dega — chain rok do, quota burn na karo. Sirf 404/5xx/
+        // network par agla model chalta hai.
+        var status = (err && (err.upstreamStatus || err.status)) || 0;
+        var stop = isQuotaError(err) || status === 400 || status === 401 || status === 403;
+        if (!stop && attempt < models.length) return next();
         throw decorateError(err, opts, model);
       });
     }
@@ -673,7 +751,7 @@
   function attemptBatch(pieces, opts, report) {
     var voice = opts.voice || getVoice();
     var apiKey = opts.apiKey || getKey();
-    var useWorker = !opts.apiKey && Boolean(getPassword());
+    var useWorker = !opts.apiKey && hasAuth();
     var model = batchModel();
     var candidates = [{ slot: opts.slot || '', fallbackSlot: opts.fallbackSlot || '' }];
     if (opts.allowFallbackKey && useWorker) {
@@ -696,10 +774,18 @@
         ? synthesizeBatchViaWorker(texts, voice, cand.slot, cand.fallbackSlot)
         : synthesizeBatchDirect(texts, voice, apiKey);
       return call.then(function (blob) {
-        return { blob: blob, slotUsed: cand.slot || 'default', model: model };
+        return { blob: blob, slotUsed: blob.keyBox || cand.slot || 'default', model: blob.model || model };
       }).catch(function (err) {
         if (isQuotaError(err) && index + 1 < candidates.length) {
-          return tryCandidate(index + 1, false);
+          // Wohi key dobara na chalao: asal box default tha to
+          // baqi candidates bhi wohi key hain; asal box fallback
+          // tha to seedha default par jao.
+          var usedBox = err.keyBox || '';
+          var nextIndex = index + 1;
+          if (usedBox === 'default') nextIndex = candidates.length;
+          else if (usedBox && candidates[nextIndex] &&
+                   candidates[nextIndex].slot === usedBox) nextIndex++;
+          if (nextIndex < candidates.length) return tryCandidate(nextIndex, false);
         }
         if (!retried && isRetryableError(err)) {
           return tryCandidate(index, true);
@@ -717,7 +803,7 @@
 
   function voiceRouteOrThrow(opts) {
     var apiKey = opts.apiKey || getKey();
-    if (!opts.apiKey && !getPassword() && !apiKey) {
+    if (!opts.apiKey && !hasAuth() && !apiKey) {
       throw new Error('No voice set — add the voice password in Settings, or render silent.');
     }
   }
@@ -1106,9 +1192,11 @@
     opts = opts || {};
     q = q || {};
     var unavailable = {
-      ok: false, issues: ['AI check unavailable'], suggestedCorrect: null
+      ok: false, unavailable: true,
+      issues: ['AI check ke liye unlock chahiye (page refresh karke password likhein).'],
+      suggestedCorrect: null
     };
-    if (!getPassword()) return Promise.resolve(unavailable);
+    if (!hasAuth()) return Promise.resolve(unavailable);
     var topic = q.domain || q.topic || '';
     var urdu = /[\u0600-\u06FF]/.test(String(q.question || ''));
     var slot = opts.slot || (topic ? slugifySlot(topic) : '');
@@ -1137,7 +1225,13 @@
         model: json.model || CHECK_MODEL,
         keyBox: json.keyBox || slot || fallbackSlot || 'default'
       };
-    }).catch(function () { return unavailable; });
+    }).catch(function (err) {
+      return {
+        ok: false, suggestedCorrect: null, unavailable: true,
+        issues: ['AI check nahi ho saka: ' + String((err && err.message) || err) +
+          (err && err.keyBox ? ' (key box: ' + err.keyBox + ')' : '')]
+      };
+    });
   }
 
   /* ---------- Settings cloud sync (Worker /settings) ----------
@@ -1151,7 +1245,7 @@
     if (value === null || typeof value === 'boolean' ||
         typeof value === 'number') return value;
     if (typeof value === 'string') {
-      if (value.indexOf('data:') === 0) return undefined;
+      if (value.indexOf('data:') === 0 || value.indexOf('blob:') === 0) return undefined;
       return value.slice(0, 60000);
     }
     if (Array.isArray(value)) {
@@ -1162,7 +1256,8 @@
     if (value && typeof value === 'object') {
       var out = {};
       Object.keys(value).forEach(function (key) {
-        if (/password|passwd|api[-_]?key|backup[-_]?key|token|secret/i.test(key)) return;
+        if (/password|passwd|api[-_]?key|backup[-_]?key|token|secret|credential|auth|__proto__|constructor|prototype/i.test(key) ||
+            /(^|[^a-z])key([^a-z]|$)|key$|(^|[^a-z])pw([^a-z]|$)|pw$/i.test(key)) return;
         var cleaned = cleanSettingsValue(value[key], depth + 1);
         if (cleaned !== undefined) out[key] = cleaned;
       });
@@ -1208,6 +1303,11 @@
     getPassword: getPassword,
     setPassword: setPassword,
     hasVoice: hasVoice,
+    hasAuth: hasAuth,
+    hasValidToken: hasValidToken,
+    clearAuth: clearAuth,
+    loginWithPassword: loginWithPassword,
+    refreshToken: refreshToken,
     WORKER_URL: WORKER_URL,
     getModel: getModel,
     setModel: setModel,

@@ -345,8 +345,8 @@
       name.textContent = box.name;
       var status = document.createElement('span');
       status.className = 'key-box-status' + (saved ? ' saved' : '');
-      status.textContent = !Gemini.getPassword()
-        ? 'Write voice password first'
+      status.textContent = !Gemini.hasAuth()
+        ? 'Unlock first (refresh karke password likhein)'
         : (saved ? 'Saved on Cloudflare ••••' + saved.hint : 'Not saved');
       head.appendChild(name);
       head.appendChild(status);
@@ -359,8 +359,8 @@
         delBtn.textContent = 'Delete';
         delBtn.setAttribute('aria-label', box.name + ' ki key delete karein');
         delBtn.addEventListener('click', function () {
-          if (!Gemini.getPassword()) {
-            keyBoxesResult('Pehle oopar Voice password likhen, phir Delete karen.');
+          if (!Gemini.hasAuth()) {
+            keyBoxesResult('Pehle unlock karen (page refresh karke password likhen), phir Delete karen.');
             return;
           }
           if (!window.confirm(box.name + ' ki key Cloudflare se delete kar dein?')) return;
@@ -391,8 +391,8 @@
         editBtn.className = saved ? 'btn primary' : 'btn navy';
         editBtn.textContent = saved ? '✎ Edit' : 'Add key';
         editBtn.addEventListener('click', function () {
-          if (!Gemini.getPassword()) {
-            keyBoxesResult('Pehle oopar Voice password likhen, phir key ' +
+          if (!Gemini.hasAuth()) {
+            keyBoxesResult('Pehle unlock karen (page refresh karke password likhen), phir key ' +
               (saved ? 'edit' : 'add') + ' karen.');
             $('voicePassword').focus();
             return;
@@ -443,7 +443,7 @@
       btnRow.className = 'key-box-row';
       btnRow.style.marginTop = '8px';
       function keyProblem() {
-        if (!Gemini.getPassword()) return 'Pehle oopar Voice password likhen.';
+        if (!Gemini.hasAuth()) return 'Pehle unlock karen (page refresh karke password likhen).';
         if (input.value.trim().length < 12) {
           return box.name + ': poori Gemini key paste karein (kam az kam 12 huroof).';
         }
@@ -503,7 +503,7 @@
 
   function refreshKeyBoxes() {
     renderKeyBoxes();
-    if (!Gemini.getPassword()) return;
+    if (!Gemini.hasAuth()) return;
     Gemini.listKeys().then(function (r) {
       keyBoxStatus = {};
       var custom = loadCustomKeyTopics();
@@ -629,7 +629,7 @@
     if (applyingCloudSettings) return;
     clearTimeout(cloudSyncTimer);
     cloudSyncTimer = setTimeout(function () {
-      if (!Gemini.getPassword() || !Gemini.saveSettings) return;
+      if (!Gemini.hasAuth() || !Gemini.saveSettings) return;
       cloudSyncStatus('Settings Cloudflare par save ho rahi hain…');
       Gemini.saveSettings(cloudSettingsPayload()).then(function () {
         cloudSyncStatus('Settings Cloudflare par save hain — doosri device par unlock ke baad mil jayengi.');
@@ -720,7 +720,7 @@
     if (currentView === 'design') renderDesignStudio();
   }
   function loadCloudSettings() {
-    if (!Gemini.getPassword() || !Gemini.loadSettings) return Promise.resolve(false);
+    if (!Gemini.hasAuth() || !Gemini.loadSettings) return Promise.resolve(false);
     cloudSyncStatus('Settings Cloudflare se aa rahi hain…');
     return Gemini.loadSettings().then(function (r) {
       if (!r || !r.exists || !r.settings) {
@@ -752,7 +752,7 @@
     function check() {
       var locked = document.body.classList.contains('locked');
       if (locked) { cloudLoadedForUnlock = false; return; }
-      if (!cloudLoadedForUnlock && Gemini.getPassword()) {
+      if (!cloudLoadedForUnlock && Gemini.hasAuth()) {
         cloudLoadedForUnlock = true;
         loadCloudSettings();
         refreshKeyBoxes();
@@ -1285,10 +1285,10 @@
   // AI unavailable ho to local issues hi dikhte hain (fallback).
   function checkOneQuestion(q) {
     var local = localIssues(q);
-    if (!Gemini.checkQuestion || !Gemini.getPassword()) {
+    if (!Gemini.checkQuestion || !Gemini.hasAuth()) {
       var localResult = {
         ok: local.length === 0,
-        issues: local.length ? local : ['Local check theek hai (AI check ke liye voice password chahiye).'],
+        issues: local.length ? local : ['Local check theek hai (AI check ke liye unlock chahiye).'],
         suggestedCorrect: null, localOnly: true
       };
       setAiCheck(q, localResult);
@@ -2663,7 +2663,13 @@
     });
     $('saveSettingsBtn').addEventListener('click', function () {
       saveUI();
-      Gemini.setPassword($('voicePassword').value.trim());
+      var pwNow = $('voicePassword').value.trim();
+      if (pwNow) {
+        Gemini.loginWithPassword(pwNow).then(function () {
+          $('voicePassword').value = '';
+          refreshKeyBoxes(); loadCloudSettings(); Bank.syncFromCloud();
+        }).catch(function (err) { toast('Password nahi laga: ' + err.message); });
+      }
       Gemini.setKey($('geminiKey').value.trim());
       Gemini.setVoice($('voiceSelect').value);
       Gemini.setModel($('modelSelect').value);
@@ -2991,7 +2997,7 @@
 
     $('voiceCheckBtn').addEventListener('click', function () {
       var out = $('voiceCheckResult');
-      if (!Gemini.hasVoice()) { out.textContent = 'No voice password set — add one in Settings to hear a voice check.'; return; }
+      if (!Gemini.hasVoice()) { out.textContent = 'Unlock nahi hai — page refresh karke password likhein, phir voice check hoga.'; return; }
       out.textContent = 'Checking voice…';
       Gemini.synthesize('Question 1. What is the chemical symbol of sodium? A Na. B So. The correct answer is A: Na.')
         .then(function (blob) {
@@ -3092,11 +3098,21 @@
 
     // Settings.
     fillSelects();
-    $('voicePassword').value = Gemini.getPassword();
-    $('voicePassword').addEventListener('input', function () { Gemini.setPassword($('voicePassword').value.trim()); });
+    $('voicePassword').value = '';
+    if (Gemini.hasAuth()) $('voicePassword').placeholder = 'Password yaad hai is browser par — dobara likhne ki zaroorat nahi';
     $('voicePassword').addEventListener('change', function () {
-      refreshKeyBoxes();
-      loadCloudSettings();
+      var pw = $('voicePassword').value.trim();
+      if (!pw) return;
+      Gemini.loginWithPassword(pw).then(function () {
+        $('voicePassword').value = '';
+        $('voicePassword').placeholder = 'Password yaad hai is browser par — dobara likhne ki zaroorat nahi';
+        toast('Password lag gaya — is browser par ab dobara nahi mangegi.');
+        refreshKeyBoxes();
+        loadCloudSettings();
+        Bank.syncFromCloud();
+      }).catch(function (err) {
+        toast('Password nahi laga: ' + err.message);
+      });
     });
     if ($('channelName')) $('channelName').addEventListener('input', function () {
       ui.channelName = $('channelName').value;
