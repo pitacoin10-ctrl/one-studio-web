@@ -286,6 +286,32 @@
     });
   }
   function topicOf(q) { return String((q && (q.domain || q.certificate)) || 'General').trim() || 'General'; }
+  // New Video par topic/class/subject controls nahi hain (owner
+  // 2026-12-24) — selection Bank/Sets mein hoti hai. Video ka
+  // title/intro/key topic chune hue sawalon se khud banta hai.
+  function videoTopicFor(questions) {
+    var list = (questions || []).filter(Boolean);
+    if (!list.length) return 'Quiz';
+    function uniq(values) {
+      var seen = {}, out = [];
+      values.forEach(function (v) {
+        v = String(v || '').trim();
+        if (v && !seen[v]) { seen[v] = true; out.push(v); }
+      });
+      return out;
+    }
+    var topics = uniq(list.map(topicOf));
+    if (topics.length === 1 && topics[0] !== 'General') return topics[0];
+    var classes = uniq(list.map(function (q) {
+      return String(q.classLevel || '').replace(/^class\s+/i, '').trim();
+    }));
+    var subjects = uniq(list.map(function (q) { return q.subject; }));
+    if (classes.length === 1 && subjects.length === 1) {
+      return 'Class ' + classes[0] + ' ' + subjects[0];
+    }
+    if (subjects.length === 1) return subjects[0];
+    return 'Quiz';
+  }
   function langOf(q) {
     var d = String((q && q.domain) || '');
     if (/\(Urdu\)\s*$/.test(d)) return 'ur';
@@ -417,8 +443,8 @@
   var autoPoolCache = null;
   function autoPool() {
     var shuffle = ui.pickMode === 'shuffle' || ui.shuffle;
-    var key = [ui.topic, ui.classLevel, ui.subject, ui.chapter,
-      ui.includeDraft, ui.alpMode, shuffle, Bank.count, Bank.version || 0, statusVersion].join('|');
+    var key = [ui.includeDraft, ui.alpMode, shuffle,
+      Bank.count, Bank.version || 0, statusVersion].join('|');
     if (autoPoolCache && autoPoolCache.key === key) return autoPoolCache.pool;
     var pool;
     if (!shuffle) {
@@ -426,8 +452,6 @@
       // ginti bhi mil jati hai aur unused sawal pehle bhi.
       var unused = [], used = [], total = 0;
       Bank.all.forEach(function (q) {
-        if (ui.topic && ui.topic !== 'All topics' && topicOf(q) !== ui.topic) return;
-        if (!matchesClassSubjectChapter(q, ui.classLevel, ui.subject, ui.chapter)) return;
         if (!matchesAlp(q, ui.alpMode)) return;
         if (blockedForVideo(q)) return;
         var st = questionStatus(q);
@@ -441,8 +465,7 @@
       pool = unused.concat(used);
       pool.totalCount = total;
     } else {
-      pool = Bank.pick(100000, ui.topic, shuffle, {
-        classLevel: ui.classLevel, subject: ui.subject, chapter: ui.chapter,
+      pool = Bank.pick(100000, 'All topics', shuffle, {
         unusedFirst: true
       }).filter(function (q) {
         if (!matchesAlp(q, ui.alpMode) || blockedForVideo(q)) return false;
@@ -491,7 +514,7 @@
     var want = Math.min(countCap(), Math.max(1, ui.count || 10));
     if ((pool.totalCount != null ? pool.totalCount : pool.length) < want) {
       return 'Sirf ' + (pool.totalCount != null ? pool.totalCount : pool.length) + ' ' + (ui.includeDraft ? 'verified+draft' : 'verified') +
-        ' sawal mile (' + alpLabel(ui.alpMode) + '), ' + want + ' chahiyein. Count kam karein, ALP option/filters badlein' +
+        ' sawal mile (' + alpLabel(ui.alpMode) + '), ' + want + ' chahiyein. Count kam karein, ALP option badlein, ya Bank se sawal select karein' +
         (ui.includeDraft ? '.' : ', ya "Include draft" on karein — draft khamoshi se shamil nahi honge.');
     }
     return '';
@@ -774,6 +797,12 @@
     ui.lang = ui.lang === 'ur' ? 'ur' : 'en';
     ui.includeDraft = Boolean(ui.includeDraft);
     ui.alpMode = (ui.alpMode === 'all' || ui.alpMode === 'non') ? ui.alpMode : 'alp';
+    // New Video par topic/class/subject/chapter controls khatam hain;
+    // purani saved values chhupa filter na banen.
+    ui.topic = 'All topics';
+    ui.classLevel = '';
+    ui.subject = '';
+    ui.chapter = '';
     if (!ui.design || typeof ui.design !== 'object') ui.design = { bg: '', optStyle: '', timerStyle: '' };
   }
   function loadUI() {
@@ -1233,7 +1262,7 @@
   /* ---------- pickers ---------- */
 
   function closePickers(except) {
-    [['topicPicker', 'topicRow'], ['questionsPicker', 'questionsRow'],
+    [['questionsPicker', 'questionsRow'],
      ['templatePicker', 'templateRow']].forEach(function (pair) {
       if (pair[0] !== except) {
         $(pair[0]).hidden = true;
@@ -1242,32 +1271,10 @@
     });
   }
   function syncPickerExpanded() {
-    [['topicPicker', 'topicRow'], ['questionsPicker', 'questionsRow'],
+    [['questionsPicker', 'questionsRow'],
      ['templatePicker', 'templateRow']].forEach(function (pair) {
       if ($(pair[1])) $(pair[1]).setAttribute('aria-expanded',
         String(!$(pair[0]).hidden));
-    });
-  }
-
-  function renderTopicList() {
-    var list = $('topicList');
-    list.innerHTML = '';
-    var topics = ['All topics'].concat(bankIndex().topicNames);
-    topics.forEach(function (t) {
-      var b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'picker-item';
-      b.textContent = t;
-      b.setAttribute('aria-pressed', String(ui.topic === t));
-      b.addEventListener('click', function () {
-        ui.topic = t;
-        $('topicValue').textContent = t;
-        saveUI();
-        renderTopicChips();
-        updateQuestionsRow();
-        closePickers();
-      });
-      list.appendChild(b);
     });
   }
 
@@ -1349,52 +1356,6 @@
 
   /* ---------- bank section ---------- */
 
-  function distinctField(field) {
-    var idx = bankIndex();
-    if (field === 'subject') return idx.subjectNames;
-    if (field === 'chapter') return idx.chapterNames;
-    var seen = {};
-    Bank.all.forEach(function (q) {
-      var v = String(q[field] || '').trim();
-      if (v) seen[v] = true;
-    });
-    return Object.keys(seen).sort(function (a, b) {
-      return a.localeCompare(b, undefined, { numeric: true });
-    });
-  }
-  function fillFilterSelect(id, values, current, allLabel) {
-    var sel = $(id);
-    if (!sel) return;
-    var keep = current || '';
-    var sig = values.join('|') + '#' + keep;
-    if (sel.getAttribute('data-sig') === sig) return; // dobara na banao
-    sel.setAttribute('data-sig', sig);
-    sel.innerHTML = '';
-    var all = document.createElement('option');
-    all.value = ''; all.textContent = allLabel;
-    sel.appendChild(all);
-    values.forEach(function (v) {
-      var o = document.createElement('option');
-      o.value = v; o.textContent = v;
-      sel.appendChild(o);
-    });
-    sel.value = values.indexOf(keep) >= 0 ? keep : '';
-  }
-  function renderFilterOptions() {
-    // Sirf New Video wale selects — Bank ab step-wise hai (mock).
-    fillFilterSelect('nvSubject', distinctField('subject'), ui.subject, 'All subjects');
-    fillFilterSelect('nvChapter', distinctField('chapter'), ui.chapter, 'All chapters');
-    if ($('nvClass')) $('nvClass').value = ui.classLevel || '';
-  }
-  function matchesClassSubjectChapter(q, classLevel, subject, chapter) {
-    function norm(v) {
-      return String(v || '').trim().toLowerCase().replace(/^(class|chapter|ch)\s+/, '');
-    }
-    if (classLevel && norm(q.classLevel) !== norm(classLevel)) return false;
-    if (subject && norm(q.subject) !== norm(subject)) return false;
-    if (chapter && norm(q.chapter) !== norm(chapter)) return false;
-    return true;
-  }
   var haystackCache = (typeof WeakMap !== 'undefined') ? new WeakMap() : null;
   function haystack(q) {
     if (haystackCache && haystackCache.has(q)) return haystackCache.get(q);
@@ -2030,14 +1991,6 @@
     ui.pickMode = 'manual';
     ui.count = present.length;
     if ($('questionCount')) $('questionCount').value = present.length;
-    if (meta.topic) {
-      ui.topic = meta.topic;
-      if ($('videoTopic')) $('videoTopic').value = meta.topic;
-      if ($('topicValue')) $('topicValue').textContent = meta.topic;
-    }
-    if (meta.classLevel != null) ui.classLevel = meta.classLevel;
-    if (meta.subject != null) ui.subject = meta.subject;
-    if (meta.chapter != null) ui.chapter = meta.chapter;
     if (meta.channelName) ui.channelName = meta.channelName;
     if (meta.tagline != null) ui.tagline = meta.tagline;
     if (meta.thinkTime) ui.thinkTime = normalizeThinkTime(meta.thinkTime);
@@ -2051,7 +2004,6 @@
     if (meta.lang === 'ur' || meta.lang === 'en') ui.lang = meta.lang;
     saveUI();
     syncAllControls();
-    renderTopicChips();
     updateQuestionsRow();
     showView('new');
     toast('Set load ho gaya: "' + set.name + '" — ' + present.length +
@@ -2064,7 +2016,7 @@
     editingIndex = typeof index === 'number' ? index : -1;
     var q = editingIndex >= 0 ? Bank.all[editingIndex] : null;
     $('addQuestionTitle').textContent = q ? 'Edit question' : 'Add question';
-    $('aqTopic').value = q ? topicOf(q) : (ui.topic === 'All topics' ? '' : ui.topic);
+    $('aqTopic').value = q ? topicOf(q) : '';
     $('aqQuestion').value = q ? q.question : '';
     $('aqA').value = q ? q.options[0] : '';
     $('aqB').value = q ? q.options[1] : '';
@@ -2072,9 +2024,9 @@
     $('aqD').value = q ? q.options[3] : '';
     $('aqCorrect').value = q ? q.correct : 'A';
     $('aqExplanation').value = q ? (q.explanation || '') : '';
-    $('aqClass').value = q ? String(q.classLevel || '').replace(/^class\s+/i, '') : (ui.classLevel || '');
-    $('aqSubject').value = q ? (q.subject || '') : (ui.subject || '');
-    $('aqChapter').value = q ? (q.chapter || '') : (ui.chapter || '');
+    $('aqClass').value = q ? String(q.classLevel || '').replace(/^class\s+/i, '') : '';
+    $('aqSubject').value = q ? (q.subject || '') : '';
+    $('aqChapter').value = q ? (q.chapter || '') : '';
     $('aqSource').value = q ? (q.source || '') : '';
     $('aqObjective').value = q ? (q.objective || '') : '';
     $('aqCertificate').value = q ? (q.certificate || '') : '';
@@ -2305,9 +2257,6 @@
     if (typeof v.speakNumber === 'boolean') ui.speakNumber = v.speakNumber;
     if (typeof v.speakOptions === 'boolean') ui.speakOptions = v.speakOptions;
     if (v.top100Title) ui.top100Title = v.top100Title;
-    ui.classLevel = v.classLevel || '';
-    ui.subject = v.subject || '';
-    ui.chapter = v.chapter || '';
     ui.includeDraft = Boolean(v.includeDraft);
     if (v.alpMode) ui.alpMode = v.alpMode;
     var questions = (v.questions && v.questions.length) ? v.questions : null;
@@ -2324,11 +2273,8 @@
       ui.count = v.count || ui.count;
       if (aspectOverride === '9:16') ui.count = Math.min(10, ui.count);
     }
-    if (v.topic && Bank.topics().indexOf(v.topic) >= 0) ui.topic = v.topic;
-    $('videoTopic').value = v.topic || '';
     $('questionCount').value = ui.count;
     $('templateValue').textContent = 'Template: ' + ui.template;
-    $('topicValue').textContent = ui.topic;
     saveUI(); syncAllControls(); renderTemplateList(); updateTop100TitleRow();
     updateQuestionsRow(); renderQuestionList();
     showView('new');
@@ -2430,15 +2376,32 @@
     }).slice(0, 8).forEach(function (t) {
       var b = document.createElement('button');
       b.type = 'button';
-      b.className = 'chip' + (ui.topic === t ? ' active' : '');
-      b.setAttribute('aria-pressed', String(ui.topic === t));
+      b.className = 'chip';
+      b.setAttribute('aria-pressed', 'false');
       b.textContent = t;
       b.addEventListener('click', function () {
-        ui.topic = bankIndex().topicNames.indexOf(t) >= 0 ? t : 'All topics';
-        $('videoTopic').value = t;
-        $('topicValue').textContent = ui.topic;
-        saveUI(); updateQuestionsRow();
+        var want = Math.min(countCap(), Math.max(1, ui.count || 10));
+        var eligible = Bank.all.filter(function (q) {
+          if (topicOf(q) !== t || !matchesAlp(q, ui.alpMode) ||
+              blockedForVideo(q)) return false;
+          var st = questionStatus(q);
+          return ui.includeDraft || st === 'verified' ||
+            (alpStatus(q) === 'non' && ui.alpMode !== 'alp');
+        }).sort(function (a, b2) {
+          return (a.usedCount || 0) - (b2.usedCount || 0);
+        }).slice(0, want);
+        if (!eligible.length) {
+          toast('Is topic ke video ke qabil sawal bank mein nahi mile — Bank se select karein.', true);
+          return;
+        }
+        exactQuestions = null;
+        setSelection(eligible.map(questionKey));
+        ui.pickMode = 'manual';
+        ui.count = eligible.length;
+        if ($('questionCount')) $('questionCount').value = eligible.length;
+        saveUI(); syncPickSeg(); syncCountSeg(); updateQuestionsRow();
         showView('new');
+        toast(eligible.length + ' sawal Manual pick mein lag gaye.');
       });
       quick.appendChild(b);
     });
@@ -2451,26 +2414,6 @@
         '<span>' + v.count + ' sawal · ' + esc(v.date || '') + '</span></div>' +
         '<span class="badge ready">Ready</span>';
       recent.appendChild(row);
-    });
-  }
-
-  function renderTopicChips() {
-    var wrap = $('topicChips');
-    if (!wrap) return;
-    wrap.innerHTML = '';
-    ['All topics'].concat(bankIndex().topicNames).forEach(function (t) {
-      var b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'chip' + (ui.topic === t ? ' active' : '');
-      b.setAttribute('aria-pressed', String(ui.topic === t));
-      b.textContent = t;
-      b.addEventListener('click', function () {
-        ui.topic = t;
-        if (t !== 'All topics') $('videoTopic').value = t;
-        $('topicValue').textContent = t;
-        saveUI(); renderTopicChips(); updateQuestionsRow();
-      });
-      wrap.appendChild(b);
     });
   }
 
@@ -2498,7 +2441,7 @@
   function renderLivePreview() {
     var picked = pickedQuestions();
     var q = picked[previewIndex % Math.max(1, picked.length)] || Bank.all[0];
-    var topic = ($('videoTopic') && $('videoTopic').value.trim()) || ui.topic;
+    var topic = videoTopicFor(picked.length ? picked : (q ? [q] : []));
     // Sirf jo screen khuli hai usi ka aik preview banta hai —
     // pehle dono (New + Design) har click par bante thay.
     var imgId = currentView === 'design' ? 'designPreview'
@@ -2523,7 +2466,7 @@
 
   var VIEW_TITLES = {
     dashboard: ['Dashboard', 'Money Quiz — Real Estate & Insurance practice questions'],
-    new: ['New Video', 'Topic, sawal, think time, awaz — phir Make Video'],
+    new: ['New Video', 'Sawal, think time, awaz — phir Make Video'],
     bank: ['Question Bank', 'Search, filter, multiple selection, import/export'],
     review: ['Review Queue', 'Draft/flagged sawal verify karein'],
     videos: ['My Videos', 'Is browser mein bani hui videos'],
@@ -2568,8 +2511,6 @@
       renderDesignStudio(); renderLivePreview();
     }
     if (name === 'new') {
-      renderFilterOptions();
-      renderTopicChips();
       updateQuestionsRow();
       renderLivePreview();
     }
@@ -2679,8 +2620,6 @@
     if ($('photoBgRemoveBtn')) $('photoBgRemoveBtn').hidden = !ui.photoBg;
     if ($('questionCount')) $('questionCount').value = ui.count;
     if ($('templateValue')) $('templateValue').textContent = 'Template: ' + ui.template;
-    if ($('topicValue')) $('topicValue').textContent = ui.topic;
-    renderFilterOptions();
     updateBackupKeyUI();
   }
   function syncSwitches() {
@@ -3176,17 +3115,19 @@
         ? '\nOffline render: voice and picture are locked to one timeline — no drift.'
         : '\nRealtime fallback render (this browser has no offline encoder).');
     setProgress(1, 'Done — play the preview, then download.');
+    var resultMeta = setMetaFromQuestions(questions);
+    var resultTopic = videoTopicFor(questions);
     var entry = Object.assign({}, snapshot || {}, {
       kind: 'quiz',
-      title: ($('videoTopic').value.trim() || ui.topic) + ' — ' + questions.length + ' Questions',
-      topic: $('videoTopic').value.trim() || ui.topic,
+      title: resultTopic + ' — ' + questions.length + ' Questions',
+      topic: resultTopic,
       count: questions.length,
       template: ui.template,
       design: JSON.parse(JSON.stringify(ui.design)),
       format: ui.format, aspect: ui.aspect, thinkTime: ui.thinkTime,
       questionsPerRequest: ui.questionsPerRequest,
       pickMode: ui.pickMode, includeDraft: ui.includeDraft, alpMode: ui.alpMode,
-      classLevel: ui.classLevel, subject: ui.subject, chapter: ui.chapter,
+      classLevel: resultMeta.classLevel, subject: resultMeta.subject, chapter: resultMeta.chapter,
       channelName: ui.channelName, tagline: ui.tagline, lang: ui.lang,
       speakLetter: ui.speakLetter, speakNumber: ui.speakNumber,
       speakOptions: ui.speakOptions, top100Title: ui.top100Title,
@@ -3231,7 +3172,7 @@
     var voiceFailed = 0;
     var voiceRequests = 0;
     var silentSegments = [];
-    var topic = $('videoTopic').value.trim() || ui.topic;
+    var topic = videoTopicFor(questions);
     // Read the pick straight from Settings at render time, so the
     // countdown in the video can never differ from what is shown.
     ui.thinkTime = normalizeThinkTime($('thinkTime').value);
@@ -3639,7 +3580,6 @@
         saveUI(); syncPickSeg(); updateQuestionsRow(); renderQuestionList();
       });
     });
-    $('videoTopic').addEventListener('input', renderLivePreview);
     $('previewNextBtn').addEventListener('click', function () {
       previewIndex++;
       renderLivePreview();
@@ -3675,7 +3615,7 @@
       var picked = pickedQuestions();
       var q = picked[previewIndex % Math.max(1, picked.length)] || Bank.all[0];
       if (!q) { toast('Pehle bank mein sawal dalen.'); return; }
-      var topic = ($('videoTopic') && $('videoTopic').value.trim()) || ui.topic;
+      var topic = videoTopicFor(picked.length ? picked : (q ? [q] : []));
       var img = $('designPreview');
       var btn = $('designPlayBtn');
       var left = ui.thinkTime;
@@ -3748,7 +3688,7 @@
         if (currentView === 'bank') renderBank();
         else if (currentView === 'dashboard') renderDashboard();
         else if (currentView === 'review') renderReview();
-        else if (currentView === 'new') { renderTopicChips(); updateQuestionsRow(); }
+        else if (currentView === 'new') { updateQuestionsRow(); }
       }, 60);
     });
     if ($('bankCloudRefreshBtn')) {
@@ -3899,15 +3839,7 @@
       if (bankAlp) ui.alpMode = bankAlp;
       ui.count = selected;
       $('questionCount').value = selected;
-      var topics = {};
-      Bank.all.forEach(function (q) {
-        if (isSelected(q)) topics[topicOf(q)] = true;
-      });
-      var names = Object.keys(topics);
-      if (names.length === 1) { ui.topic = names[0]; $('videoTopic').value = names[0]; }
-      else if (names.length > 1) toast(selected + ' sawal select hain — topics mixed hain (' + names.join(', ') + ').');
-      $('topicValue').textContent = ui.topic;
-      saveUI(); syncPickSeg(); syncCountSeg(); renderTopicChips(); updateQuestionsRow();
+      saveUI(); syncPickSeg(); syncCountSeg(); updateQuestionsRow();
       showView('new');
     });
 
@@ -4107,7 +4039,7 @@
     else if (currentView === 'videos') renderVideos();
     else if (currentView === 'sets') renderSets();
     else if (currentView === 'new') {
-      renderTopicChips(); updateQuestionsRow(); renderLivePreview();
+      updateQuestionsRow(); renderLivePreview();
     } else if (currentView === 'design') {
       renderDesignStudio(); renderLivePreview();
     }
@@ -4134,10 +4066,8 @@
     }
 
     // New Video screen — restore UI state.
-    $('videoTopic').value = '';
     $('top100Title').value = ui.top100Title;
     updateTop100TitleRow();
-    $('topicValue').textContent = ui.topic;
     $('templateValue').textContent = 'Template: ' + ui.template;
     $('questionCount').value = ui.count;
     $('shuffleQuestions').checked = ui.shuffle;
@@ -4167,14 +4097,6 @@
       toast(ui.includeDraft ? 'Draft sawal bhi auto-pick mein shamil honge.'
                             : 'Auto-pick sirf verified sawal lega.');
     });
-    [['nvClass', 'classLevel'], ['nvSubject', 'subject'], ['nvChapter', 'chapter']]
-      .forEach(function (pair) {
-        if ($(pair[0])) $(pair[0]).addEventListener('change', function () {
-          ui[pair[1]] = $(pair[0]).value;
-          exactQuestions = null;
-          saveUI(); updateQuestionsRow(); renderQuestionList();
-        });
-      });
     if ($('cancelRenderBtn')) $('cancelRenderBtn').addEventListener('click', function () {
       if (currentCancelFlag) currentCancelFlag.cancelled = true;
       if (Render.cancelCurrent) Render.cancelCurrent();
@@ -4202,14 +4124,6 @@
       });
     });
 
-    $('topicRow').addEventListener('click', function () {
-      var p = $('topicPicker');
-      var willShow = p.hidden;
-      closePickers();
-      p.hidden = !willShow;
-      syncPickerExpanded();
-      if (willShow) renderTopicList();
-    });
     $('questionsRow').addEventListener('click', function () {
       var p = $('questionsPicker');
       var willShow = p.hidden;
@@ -4303,7 +4217,7 @@
       }
       // Light preview: ek frame, koi voice request/render nahi.
       var q = picked[previewIndex % picked.length];
-      var topic = $('videoTopic').value.trim() || ui.topic;
+      var topic = videoTopicFor(picked);
       try {
         var canvas = Render.previewFrame(document.createElement('canvas'), q,
           Object.assign(renderOptsBase(), {

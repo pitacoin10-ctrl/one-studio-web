@@ -74,27 +74,17 @@
       <div class="studio">
         <div class="controls">
           <div class="card">
-            <h2>1 · Topic &amp; questions</h2>
-            <p class="hint">Topic, sawalon ki tadaad aur pick ka tareeqa.</p>
-            <div class="field">
-              <p class="label">Topic</p>
-              <div class="chips" id="topicChips" role="group" aria-label="Topics"></div>
-            </div>
-            <div class="field">
-              <label class="label" for="videoTopic">Video topic (title / intro)</label>
-              <input id="videoTopic" type="text" placeholder="e.g. Real Estate" autocomplete="off" />
-            </div>
+            <h2>1 · Questions</h2>
+            <p class="hint">Sawalon ki tadaad aur pick ka tareeqa.</p>
             <div id="top100TitleRow" hidden>
               <label class="label" for="top100Title">Video title (header bar — Top 100 template)</label>
               <input id="top100Title" type="text" placeholder="e.g. Top 100 MCQs" autocomplete="off" />
               <p class="hint">Shown on every screen of a Top 100 video.</p>
             </div>
             <div class="group">
-              <button class="row" type="button" id="topicRow" aria-expanded="false" aria-controls="topicPicker"><span class="texts"><span class="name">Select topic</span><span class="value" id="topicValue">All topics</span></span><span class="chev">›</span></button>
               <button class="row" type="button" id="questionsRow" aria-expanded="false" aria-controls="questionsPicker"><span class="texts"><span class="name">Select questions</span><span class="value" id="questionsValue">10 selected · 0 in bank</span></span><span class="chev">›</span></button>
               <button class="row" type="button" id="templateRow" aria-expanded="false" aria-controls="templatePicker"><span class="texts"><span class="name">Design Template</span><span class="value" id="templateValue">Template: Default</span></span><span class="chev">›</span></button>
             </div>
-            <div class="picker" id="topicPicker" hidden><div class="picker-title">Topic</div><div class="picker-list" id="topicList"></div></div>
             <div class="picker" id="questionsPicker" hidden>
               <div class="picker-title">Questions</div>
               <label class="label" for="questionCount">How many questions?</label>
@@ -143,14 +133,6 @@
               </div>
               <p class="hint">Shorts = vertical 1080×1920, zyada se zyada 10 sawal. Long = 1920×1080.</p>
             </div>
-            <div class="two">
-              <div class="field"><label class="label" for="nvClass">Class</label>
-                <select id="nvClass"><option value="">All classes</option><option>9</option><option>10</option><option>11</option><option>12</option></select></div>
-              <div class="field"><label class="label" for="nvSubject">Subject</label>
-                <select id="nvSubject"><option value="">All subjects</option></select></div>
-            </div>
-            <div class="field"><label class="label" for="nvChapter">Chapter</label>
-              <select id="nvChapter"><option value="">All chapters</option></select></div>
           </div>
 
           <div class="card">
@@ -646,7 +628,7 @@
       </div>
     </section>
 
-    <footer class="foot">One Studio Web · Money Quiz Studio · version qpr-20261224 · English UI (Urdu quiz labels kept where the bank has them)</footer>
+    <footer class="foot">One Studio Web · Money Quiz Studio · version newvideo-clean-20261224 · English UI (Urdu quiz labels kept where the bank has them)</footer>
   </main>
 </div>
 
@@ -677,7 +659,7 @@
 <script src="js/bank.js?v=hangfix-20261224"></script>
 <script src="js/finance.js?v=hangfix-20261224"></script>
 <script src="js/render.js?v=urdu-right-20261224"></script>
-<script src="js/app.js?v=alpcounts-20261224"></script>
+<script src="js/app.js?v=newvideo-clean-20261224"></script>
 <script src="js/lock.js?v=hangfix-20261224"></script>
 </body>
 </html>
