@@ -28,6 +28,7 @@
     pickMode: 'auto',
     aspect: '9:16',
     includeDraft: false,
+    alpMode: 'alp', // 'alp' sirf ALP | 'all' tamam | 'non' sirf Non-ALP
     classLevel: '',
     subject: '',
     chapter: '',
@@ -78,6 +79,7 @@
   var bankChapter = '';
   var bankLang = ''; // '' dono | 'ur' | 'en' (mock step 2)
   var bankSource = ''; // '' | Exercise | Additional | Past Paper
+  var bankAlp = ''; // '' tamam | 'alp' sirf ALP | 'non' sirf Non-ALP
   var bankUnusedFirst = false;
   var bankShown = 50; // ek waqt mein sirf 50 cards — 200 phone hang karte thay
   var reviewShown = 50;
@@ -287,6 +289,36 @@
     if (/exercise/i.test(src)) return 'Exercise';
     return '';
   }
+  // ALP option (owner order 2026-12-24): Examly se aaye sawalon mein
+  // ALP smart=no walay notes mein 'flag: ALP smart=no' ke saath hain
+  // (deleted/outside syllabus). Baqi Examly sawal ALP hain. Jo sawal
+  // Examly ke nahi (Money Quiz waghera) un par ALP lagu nahi — woh
+  // 'ALP only' mein bhi chalte hain, 'Non-ALP' mein nahi aate.
+  function alpStatus(q) {
+    if (q && /ALP smart=no/i.test(String(q.notes || ''))) return 'non';
+    if (q && /^examly-/i.test(String(q.certificate || ''))) return 'alp';
+    return '';
+  }
+  function matchesAlp(q, mode) {
+    if (!mode || mode === 'all') return true;
+    var st = alpStatus(q);
+    if (mode === 'non') return st === 'non';
+    return st !== 'non'; // 'alp': ALP + jin par ALP lagu nahi
+  }
+  function alpLabel(mode) {
+    return mode === 'non' ? 'Non-ALP (deleted/outside syllabus)'
+      : mode === 'all' ? 'ALP + Non-ALP tamam' : 'sirf ALP';
+  }
+  // Video ke liye sawal chal sakta hai ya nahi: flagged aam tor par
+  // nahi, lekin Non-ALP sawal owner ke ALP option par chalta hai
+  // (all/non mode) — woh sirf syllabus se bahir hai, kharab nahi.
+  function blockedForVideo(q) {
+    if (!basicValid(q)) return true;
+    if (questionStatus(q) !== 'flagged') return false;
+    if (alpStatus(q) === 'non' && ui.alpMode !== 'alp' &&
+        !(reviewMap()[questionKey(q)] === 'flagged')) return false;
+    return true;
+  }
 
   /* Bank index: 16,828 sawalon ki tamam ginti EK dafa, phir cache.
      Pehle har render par dashboard/bank/review alag alag poora bank
@@ -301,6 +333,7 @@
       version: version, topics: {}, classCounts: {}, langCounts: {},
       subjectCounts: {}, chapterCounts: {}, subjects: {}, chapters: {},
       statusCounts: { verified: 0, draft: 0, flagged: 0 },
+      alpCounts: { alp: 0, non: 0, neutral: 0 },
       reviewList: [], unused: 0
     };
     Bank.all.forEach(function (q) {
@@ -330,6 +363,7 @@
       }
       var st = questionStatus(q);
       idx.statusCounts[st] = (idx.statusCounts[st] || 0) + 1;
+      idx.alpCounts[alpStatus(q) || 'neutral']++;
       if (st !== 'verified') idx.reviewList.push(q);
       if (!(q.usedCount > 0)) idx.unused++;
     });
@@ -371,7 +405,7 @@
   function autoPool() {
     var shuffle = ui.pickMode === 'shuffle' || ui.shuffle;
     var key = [ui.topic, ui.classLevel, ui.subject, ui.chapter,
-      ui.includeDraft, shuffle, Bank.count, Bank.version || 0, statusVersion].join('|');
+      ui.includeDraft, ui.alpMode, shuffle, Bank.count, Bank.version || 0, statusVersion].join('|');
     if (autoPoolCache && autoPoolCache.key === key) return autoPoolCache.pool;
     var pool;
     if (!shuffle) {
@@ -381,8 +415,11 @@
       Bank.all.forEach(function (q) {
         if (ui.topic && ui.topic !== 'All topics' && topicOf(q) !== ui.topic) return;
         if (!matchesClassSubjectChapter(q, ui.classLevel, ui.subject, ui.chapter)) return;
+        if (!matchesAlp(q, ui.alpMode)) return;
+        if (blockedForVideo(q)) return;
         var st = questionStatus(q);
-        if (st === 'flagged' || (!ui.includeDraft && st !== 'verified')) return;
+        if (!ui.includeDraft && st !== 'verified' &&
+            !(alpStatus(q) === 'non' && ui.alpMode !== 'alp')) return;
         total++;
         if ((q.usedCount || 0) > 0) { if (used.length < 200) used.push(q); }
         else if (unused.length < 200) unused.push(q);
@@ -395,8 +432,10 @@
         classLevel: ui.classLevel, subject: ui.subject, chapter: ui.chapter,
         unusedFirst: true
       }).filter(function (q) {
+        if (!matchesAlp(q, ui.alpMode) || blockedForVideo(q)) return false;
         var st = questionStatus(q);
-        return st !== 'flagged' && (ui.includeDraft || st === 'verified');
+        return ui.includeDraft || st === 'verified' ||
+          (alpStatus(q) === 'non' && ui.alpMode !== 'alp');
       });
       pool.totalCount = pool.length;
     }
@@ -417,9 +456,13 @@
       if (!manual.length) {
         return 'Manual pick khaali hai — pehle Bank mein sawal select karein. Auto sawal khamoshi se nahi lagaye jayenge.';
       }
-      var badManual = manual.filter(function (q) {
-        return !basicValid(q) || questionStatus(q) === 'flagged';
-      });
+      var nonAlpManual = ui.alpMode === 'alp'
+        ? manual.filter(function (q) { return alpStatus(q) === 'non'; }) : [];
+      if (nonAlpManual.length) {
+        return nonAlpManual.length + ' select sawal Non-ALP hain aur ALP option "sirf ALP" par hai — ' +
+          'New Video mein ALP option "Tamam" ya "Non-ALP" karein, ya woh sawal selection se hatayen.';
+      }
+      var badManual = manual.filter(function (q) { return blockedForVideo(q); });
       if (badManual.length) {
         return badManual.length + ' select sawal flagged ya structure-kharab hain — ' +
           'pehle Bank/Review mein theek karein ya selection se hatayen. Video nahi banegi.';
@@ -435,7 +478,7 @@
     var want = Math.min(countCap(), Math.max(1, ui.count || 10));
     if ((pool.totalCount != null ? pool.totalCount : pool.length) < want) {
       return 'Sirf ' + (pool.totalCount != null ? pool.totalCount : pool.length) + ' ' + (ui.includeDraft ? 'verified+draft' : 'verified') +
-        ' sawal mile, ' + want + ' chahiyein. Count kam karein, filters badlein' +
+        ' sawal mile (' + alpLabel(ui.alpMode) + '), ' + want + ' chahiyein. Count kam karein, ALP option/filters badlein' +
         (ui.includeDraft ? '.' : ', ya "Include draft" on karein — draft khamoshi se shamil nahi honge.');
     }
     return '';
@@ -713,6 +756,7 @@
     ui.finFormat = ui.finFormat === 'classic' ? 'classic' : 'fast';
     ui.lang = ui.lang === 'ur' ? 'ur' : 'en';
     ui.includeDraft = Boolean(ui.includeDraft);
+    ui.alpMode = (ui.alpMode === 'all' || ui.alpMode === 'non') ? ui.alpMode : 'alp';
     if (!ui.design || typeof ui.design !== 'object') ui.design = { bg: '', optStyle: '', timerStyle: '' };
   }
   function loadUI() {
@@ -1351,6 +1395,7 @@
       if (bankSubject && String(q.subject || '').trim() !== bankSubject) continue;
       if (bankChapter && String(q.chapter || '').trim() !== bankChapter) continue;
       if (bankSource && sourceKind(q) !== bankSource) continue;
+      if (!matchesAlp(q, bankAlp || 'all')) continue;
       if (bankFilter !== 'all' && questionStatus(q) !== bankFilter) continue;
       if (text && haystack(q).indexOf(text) < 0) continue;
       rows.push({ q: q, index: i });
@@ -1439,6 +1484,16 @@
         chWrap.appendChild(b);
       });
     }
+    document.querySelectorAll('#bankAlpSeg button').forEach(function (b) {
+      var mode = b.getAttribute('data-alp') || '';
+      var on = mode === bankAlp;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', String(on));
+      var n = mode === 'alp' ? idx.alpCounts.alp + idx.alpCounts.neutral
+        : mode === 'non' ? idx.alpCounts.non : Bank.count;
+      b.innerHTML = esc(mode === 'alp' ? 'ALP only' : mode === 'non' ? 'Non-ALP' : 'All') +
+        '<small>' + n.toLocaleString() + '</small>';
+    });
     document.querySelectorAll('#bankSourceSeg button').forEach(function (b) {
       var on = (b.getAttribute('data-source') || '') === bankSource;
       b.classList.toggle('active', on);
@@ -1486,6 +1541,7 @@
     parts.push(bankLang === 'ur' ? 'اردو' : bankLang === 'en' ? 'English' : 'Urdu + English');
     parts.push(bankSubject || 'All subjects');
     parts.push(bankChapter ? 'Chapter ' + bankChapter : 'All chapters');
+    parts.push(bankAlp === 'alp' ? 'ALP only' : bankAlp === 'non' ? 'Non-ALP' : 'ALP + Non-ALP');
     if (bankSource) parts.push(bankSource);
     if (bankFilter !== 'all') parts.push(bankFilter);
     if (bankSearchText.trim()) parts.push('"' + bankSearchText.trim() + '"');
@@ -1503,7 +1559,8 @@
   }
   function quickSelectBank(n) {
     var rows = shownBankQuestions().filter(function (r) {
-      return questionStatus(r.q) !== 'flagged';
+      return questionStatus(r.q) !== 'flagged' ||
+        (bankAlp === 'non' && alpStatus(r.q) === 'non');
     });
     rows.sort(function (a, b) {
       return ((a.q.usedCount || 0) - (b.q.usedCount || 0)) || (a.index - b.index);
@@ -1538,6 +1595,8 @@
       (q.subject ? '<span class="badge topic">' + esc(q.subject) + '</span>' : '') +
       (q.chapter ? '<span class="badge topic">Ch ' + esc(q.chapter) + '</span>' : '') +
       (sourceKind(q) ? '<span class="badge topic">' + esc(sourceKind(q)) + '</span>' : '') +
+      (alpStatus(q) === 'alp' ? '<span class="badge alp">ALP</span>'
+        : alpStatus(q) === 'non' ? '<span class="badge nonalp">Non-ALP</span>' : '') +
       ((q.usedCount || 0) > 0
         ? '<span class="badge used">Used ×' + q.usedCount +
           (q.lastUsedAt ? ' · ' + esc(String(q.lastUsedAt).slice(0, 10)) : '') + '</span>'
@@ -1870,6 +1929,7 @@
     ui.subject = v.subject || '';
     ui.chapter = v.chapter || '';
     ui.includeDraft = Boolean(v.includeDraft);
+    if (v.alpMode) ui.alpMode = v.alpMode;
     var questions = (v.questions && v.questions.length) ? v.questions : null;
     if (questions && aspectOverride === '9:16') questions = questions.slice(0, 10);
     if (questions) {
@@ -2156,12 +2216,17 @@
       b.classList.toggle('active', on);
       b.setAttribute('aria-pressed', String(on));
     });
+    document.querySelectorAll('#alpSeg button').forEach(function (b) {
+      var on = b.getAttribute('data-alp') === ui.alpMode;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
     var hint = $('pickHint');
     if (hint) hint.textContent = ui.pickMode === 'manual'
-      ? 'Manual: sirf select kiye hue ' + manualQuestions().length + ' sawal chalenge — khaali selection par video nahi banegi.'
+      ? 'Manual: sirf select kiye hue ' + manualQuestions().length + ' sawal chalenge (' + alpLabel(ui.alpMode) + ') — khaali selection par video nahi banegi.'
       : ui.pickMode === 'shuffle'
-        ? 'Shuffle: ' + (ui.includeDraft ? 'verified+draft' : 'sirf verified') + ' sawal, unused pehle, order ulta-seedha.'
-        : 'Auto: sirf verified sawal, unused pehle' + (ui.includeDraft ? ' (draft bhi shamil hain — toggle on hai).' : '.');
+        ? 'Shuffle: ' + (ui.includeDraft ? 'verified+draft' : 'sirf verified') + ', ' + alpLabel(ui.alpMode) + ' sawal, unused pehle, order ulta-seedha.'
+        : 'Auto: sirf verified, ' + alpLabel(ui.alpMode) + ' sawal, unused pehle' + (ui.includeDraft ? ' (draft bhi shamil hain — toggle on hai).' : '.');
   }
   function updateBackupKeyUI() {
     var has = Gemini.hasBackupKey ? Gemini.hasBackupKey() : Boolean(Gemini.getKey());
@@ -2607,7 +2672,7 @@
       template: ui.template,
       design: JSON.parse(JSON.stringify(ui.design)),
       format: ui.format, aspect: ui.aspect, thinkTime: ui.thinkTime,
-      pickMode: ui.pickMode, includeDraft: ui.includeDraft,
+      pickMode: ui.pickMode, includeDraft: ui.includeDraft, alpMode: ui.alpMode,
       classLevel: ui.classLevel, subject: ui.subject, chapter: ui.chapter,
       channelName: ui.channelName, tagline: ui.tagline, lang: ui.lang,
       speakLetter: ui.speakLetter, speakNumber: ui.speakNumber,
@@ -3198,6 +3263,25 @@
         bankResetShown(); renderBank();
       });
     });
+    document.querySelectorAll('#bankAlpSeg button').forEach(function (b) {
+      b.addEventListener('click', function () {
+        bankAlp = b.getAttribute('data-alp') || '';
+        bankResetShown(); renderBank();
+        toast(bankAlp === 'alp' ? 'Bank: sirf ALP sawal dikh rahe hain.'
+          : bankAlp === 'non' ? 'Bank: sirf Non-ALP (deleted/outside syllabus) sawal dikh rahe hain.'
+          : 'Bank: ALP + Non-ALP tamam sawal dikh rahe hain.');
+      });
+    });
+    document.querySelectorAll('#alpSeg button').forEach(function (b) {
+      b.addEventListener('click', function () {
+        ui.alpMode = b.getAttribute('data-alp') || 'alp';
+        exactQuestions = null;
+        saveUI(); syncPickSeg(); updateQuestionsRow(); renderQuestionList();
+        toast(ui.alpMode === 'alp' ? 'ALP option: video mein sirf ALP sawal aayenge.'
+          : ui.alpMode === 'non' ? 'ALP option: video mein sirf Non-ALP sawal aayenge.'
+          : 'ALP option: video mein ALP + Non-ALP tamam sawal aa sakte hain.');
+      });
+    });
     if ($('bankUnusedFirst')) $('bankUnusedFirst').addEventListener('change', function () {
       bankUnusedFirst = $('bankUnusedFirst').checked;
       bankResetShown(); renderBank();
@@ -3294,6 +3378,7 @@
       if (!selected) return;
       exactQuestions = null;
       ui.pickMode = 'manual';
+      if (bankAlp) ui.alpMode = bankAlp;
       ui.count = selected;
       $('questionCount').value = selected;
       var topics = {};

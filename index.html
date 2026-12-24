@@ -126,6 +126,13 @@
               </div>
               <p class="hint" id="pickHint">Auto: sirf verified sawal, unused pehle. Draft chahiye to neeche wala toggle on karein.</p>
               <label class="check-line"><input type="checkbox" id="includeDraft" /> Include draft questions (auto/shuffle)</label>
+              <p class="label" style="margin-top:10px">ALP option</p>
+              <div class="seg" id="alpSeg" role="group" aria-label="ALP option">
+                <button type="button" aria-pressed="true" data-alp="alp" class="active">ALP only</button>
+                <button type="button" aria-pressed="false" data-alp="all">All</button>
+                <button type="button" aria-pressed="false" data-alp="non">Non-ALP</button>
+              </div>
+              <p class="hint">ALP only = syllabus walay sawal. Non-ALP = deleted/outside syllabus walay. All = dono.</p>
               <p class="hint" id="pickWarning" aria-live="polite"></p>
             </div>
             <div class="field"><p class="label">Video size</p>
@@ -245,6 +252,14 @@
             <button type="button" aria-pressed="false" data-filter="verified">Verified</button>
             <button type="button" aria-pressed="false" data-filter="draft">Draft</button>
             <button type="button" aria-pressed="false" data-filter="flagged">Flagged</button>
+          </div>
+        </div>
+        <div class="toolbar">
+          <span class="label inline">ALP:</span>
+          <div class="seg bank-filter" id="bankAlpSeg" role="group" aria-label="ALP filter">
+            <button type="button" aria-pressed="true" data-alp="" class="active">All</button>
+            <button type="button" aria-pressed="false" data-alp="alp">ALP only</button>
+            <button type="button" aria-pressed="false" data-alp="non">Non-ALP</button>
           </div>
         </div>
         <div class="toolbar">
@@ -607,7 +622,7 @@
 <script src="js/bank.js?v=hangfix-20261224"></script>
 <script src="js/finance.js?v=hangfix-20261224"></script>
 <script src="js/render.js?v=urdu-right-20261224"></script>
-<script src="js/app.js?v=hangfix-20261224"></script>
+<script src="js/app.js?v=alp-20261224"></script>
 <script src="js/lock.js?v=hangfix-20261224"></script>
 </body>
 </html>

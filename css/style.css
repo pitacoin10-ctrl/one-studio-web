@@ -408,6 +408,8 @@ body.locked .lock-screen{display:grid}
 .filter-row select{width:auto;flex:1;min-width:120px}
 .badge.used{background:#e0e7ff;color:#3730a3}
 .badge.unused{background:#ecfdf5;color:#047857}
+.badge.alp{background:#dcfce7;color:#15803d}
+.badge.nonalp{background:#fee2e2;color:#b91c1c}
 .mini-btn.delete-one{color:var(--red)}
 .pager-row{justify-content:center;margin-top:12px}
 .check-result{margin-top:10px;font-size:13.5px;border-radius:12px;padding:10px 12px;background:#f7fafd;border:1px solid var(--line)}
