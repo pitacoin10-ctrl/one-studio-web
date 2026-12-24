@@ -76,8 +76,11 @@
   var bankClass = '';
   var bankSubject = '';
   var bankChapter = '';
-  var bankShown = 200;
-  var reviewShown = 100;
+  var bankLang = ''; // '' dono | 'ur' | 'en' (mock step 2)
+  var bankSource = ''; // '' | Exercise | Additional | Past Paper
+  var bankUnusedFirst = false;
+  var bankShown = 50; // ek waqt mein sirf 50 cards — 200 phone hang karte thay
+  var reviewShown = 50;
   var importMode = 'merge';
   var exactQuestions = null; // re-render: purani video ke exact sawal
   var currentCancelFlag = null;
@@ -86,6 +89,7 @@
   var renderRunning = false;
   var CHECKS_KEY = 'one-studio-web-ai-checks-v1';
   var guardCache = {};
+  var statusVersion = 0; // review/AI faisla badle to bank index taza bane
 
   function loadJSON(key, fallback) {
     try {
@@ -104,18 +108,35 @@
       scheduleCloudSync();
     }
   }
+  var keyCache = (typeof WeakMap !== 'undefined') ? new WeakMap() : null;
   function questionKey(q) {
-    q = q || {};
-    return [String(q.domain || q.certificate || ''), String(q.question || ''),
-      (Array.isArray(q.options) ? q.options : []).join('|')].join('::');
+    if (q && typeof q === 'object' && keyCache && keyCache.has(q)) return keyCache.get(q);
+    var o = q || {};
+    var key = [String(o.domain || o.certificate || ''), String(o.question || ''),
+      (Array.isArray(o.options) ? o.options : []).join('|')].join('::');
+    if (q && typeof q === 'object' && keyCache) keyCache.set(q, key);
+    return key;
   }
   var cachedSelection = null;
+  var cachedSelectionSet = null;
   function selectionSet() {
-    if (!cachedSelection) cachedSelection = loadJSON(SELECTION_KEY, []);
+    if (!cachedSelection) {
+      cachedSelection = loadJSON(SELECTION_KEY, []);
+      cachedSelectionSet = {};
+      cachedSelection.forEach(function (k) { cachedSelectionSet[k] = true; });
+    }
     return cachedSelection;
   }
-  function setSelection(list) { cachedSelection = list; saveJSON(SELECTION_KEY, list); }
-  function isSelected(q) { return selectionSet().indexOf(questionKey(q)) >= 0; }
+  function setSelection(list) {
+    cachedSelection = list;
+    cachedSelectionSet = {};
+    list.forEach(function (k) { cachedSelectionSet[k] = true; });
+    saveJSON(SELECTION_KEY, list);
+  }
+  function isSelected(q) {
+    selectionSet();
+    return Boolean(cachedSelectionSet[questionKey(q)]);
+  }
   var cachedReviewMap = null;
   var cachedAiMap = null;
   var statusCache = (typeof WeakMap !== 'undefined') ? new WeakMap() : null;
@@ -136,6 +157,7 @@
       at: new Date().toISOString()
     };
     cachedAiMap = map;
+    statusVersion++;
     statusCache = (typeof WeakMap !== 'undefined') ? new WeakMap() : null;
     saveJSON(CHECKS_KEY, map);
   }
@@ -216,6 +238,7 @@
     var map = reviewMap();
     map[questionKey(q)] = status;
     cachedReviewMap = map;
+    statusVersion++;
     statusCache = (typeof WeakMap !== 'undefined') ? new WeakMap() : null;
     saveJSON(REVIEW_KEY, map);
     Bank.save(); // review faisla bhi Cloudflare bank ke saath jata hai
@@ -248,6 +271,91 @@
     });
   }
   function topicOf(q) { return String((q && (q.domain || q.certificate)) || 'General').trim() || 'General'; }
+  function langOf(q) {
+    var d = String((q && q.domain) || '');
+    if (/\(Urdu\)\s*$/.test(d)) return 'ur';
+    if (/\(English\)\s*$/.test(d)) return 'en';
+    var c = String((q && q.certificate) || '');
+    if (/-ur$/.test(c)) return 'ur';
+    if (/-en$/.test(c)) return 'en';
+    return '';
+  }
+  function sourceKind(q) {
+    var src = String((q && q.source) || '');
+    if (/past paper/i.test(src)) return 'Past Paper';
+    if (/additional/i.test(src)) return 'Additional';
+    if (/exercise/i.test(src)) return 'Exercise';
+    return '';
+  }
+
+  /* Bank index: 16,828 sawalon ki tamam ginti EK dafa, phir cache.
+     Pehle har render par dashboard/bank/review alag alag poora bank
+     scan karte thay aur har tick par sab dobara banta tha — yahi
+     full hang ki asal wajah thi. Index sirf bank ya status badalne
+     par dobara banta hai. */
+  var bankIndexCache = null;
+  function bankIndex() {
+    var version = (Bank.version || 0) + ':' + Bank.count + ':' + statusVersion;
+    if (bankIndexCache && bankIndexCache.version === version) return bankIndexCache;
+    var idx = {
+      version: version, topics: {}, classCounts: {}, langCounts: {},
+      subjectCounts: {}, chapterCounts: {}, subjects: {}, chapters: {},
+      statusCounts: { verified: 0, draft: 0, flagged: 0 },
+      reviewList: [], unused: 0
+    };
+    Bank.all.forEach(function (q) {
+      var t = topicOf(q);
+      idx.topics[t] = (idx.topics[t] || 0) + 1;
+      var cls = String(q.classLevel || '').replace(/^class\s+/i, '').trim();
+      var lang = langOf(q);
+      var subj = String(q.subject || '').trim();
+      var ch = String(q.chapter || '').trim();
+      if (cls) idx.classCounts[cls] = (idx.classCounts[cls] || 0) + 1;
+      if (lang) idx.langCounts[lang] = (idx.langCounts[lang] || 0) + 1;
+      if (subj) {
+        idx.subjects[subj] = true;
+        var sk = cls + '|' + lang + '|' + subj;
+        idx.subjectCounts[sk] = (idx.subjectCounts[sk] || 0) + 1;
+        var sk2 = cls + '||' + subj;
+        idx.subjectCounts[sk2] = (idx.subjectCounts[sk2] || 0) + 1;
+        var sk3 = '|' + lang + '|' + subj;
+        idx.subjectCounts[sk3] = (idx.subjectCounts[sk3] || 0) + 1;
+        var sk4 = '||' + subj;
+        idx.subjectCounts[sk4] = (idx.subjectCounts[sk4] || 0) + 1;
+      }
+      if (ch) {
+        idx.chapters[ch] = true;
+        var ck = cls + '|' + lang + '|' + subj + '|' + ch;
+        idx.chapterCounts[ck] = (idx.chapterCounts[ck] || 0) + 1;
+      }
+      var st = questionStatus(q);
+      idx.statusCounts[st] = (idx.statusCounts[st] || 0) + 1;
+      if (st !== 'verified') idx.reviewList.push(q);
+      if (!(q.usedCount > 0)) idx.unused++;
+    });
+    idx.topicNames = Object.keys(idx.topics).sort(function (a, b) { return a.localeCompare(b); });
+    idx.subjectNames = Object.keys(idx.subjects).sort(function (a, b) { return a.localeCompare(b); });
+    idx.chapterNames = Object.keys(idx.chapters).sort(function (a, b) {
+      return a.localeCompare(b, undefined, { numeric: true });
+    });
+    bankIndexCache = idx;
+    return idx;
+  }
+  function subjectCount(cls, lang, subj) {
+    return bankIndex().subjectCounts[(cls || '') + '|' + (lang || '') + '|' + subj] || 0;
+  }
+  function chapterCountsFor(cls, lang, subj) {
+    var idx = bankIndex();
+    var out = {};
+    Object.keys(idx.chapterCounts).forEach(function (k) {
+      var parts = k.split('|');
+      if (cls && parts[0] !== cls) return;
+      if (lang && parts[1] !== lang) return;
+      if (subj && parts[2] !== subj) return;
+      out[parts[3]] = (out[parts[3]] || 0) + idx.chapterCounts[k];
+    });
+    return out;
+  }
 
   function countCap() { return ui.aspect === '16:9' ? 100 : 10; }
   function manualQuestions() {
@@ -263,15 +371,35 @@
   function autoPool() {
     var shuffle = ui.pickMode === 'shuffle' || ui.shuffle;
     var key = [ui.topic, ui.classLevel, ui.subject, ui.chapter,
-      ui.includeDraft, shuffle, Bank.count].join('|');
+      ui.includeDraft, shuffle, Bank.count, Bank.version || 0, statusVersion].join('|');
     if (autoPoolCache && autoPoolCache.key === key) return autoPoolCache.pool;
-    var pool = Bank.pick(100000, ui.topic, shuffle, {
-      classLevel: ui.classLevel, subject: ui.subject, chapter: ui.chapter,
-      unusedFirst: true
-    }).filter(function (q) {
-      var st = questionStatus(q);
-      return st !== 'flagged' && (ui.includeDraft || st === 'verified');
-    });
+    var pool;
+    if (!shuffle) {
+      // Hang fix: poora pool sort karne ki bajaye ek scan — kul
+      // ginti bhi mil jati hai aur unused sawal pehle bhi.
+      var unused = [], used = [], total = 0;
+      Bank.all.forEach(function (q) {
+        if (ui.topic && ui.topic !== 'All topics' && topicOf(q) !== ui.topic) return;
+        if (!matchesClassSubjectChapter(q, ui.classLevel, ui.subject, ui.chapter)) return;
+        var st = questionStatus(q);
+        if (st === 'flagged' || (!ui.includeDraft && st !== 'verified')) return;
+        total++;
+        if ((q.usedCount || 0) > 0) { if (used.length < 200) used.push(q); }
+        else if (unused.length < 200) unused.push(q);
+      });
+      used.sort(function (a, b) { return (a.usedCount || 0) - (b.usedCount || 0); });
+      pool = unused.concat(used);
+      pool.totalCount = total;
+    } else {
+      pool = Bank.pick(100000, ui.topic, shuffle, {
+        classLevel: ui.classLevel, subject: ui.subject, chapter: ui.chapter,
+        unusedFirst: true
+      }).filter(function (q) {
+        var st = questionStatus(q);
+        return st !== 'flagged' && (ui.includeDraft || st === 'verified');
+      });
+      pool.totalCount = pool.length;
+    }
     autoPoolCache = { key: key, pool: pool };
     return pool;
   }
@@ -305,8 +433,8 @@
     }
     var pool = autoPool();
     var want = Math.min(countCap(), Math.max(1, ui.count || 10));
-    if (pool.length < want) {
-      return 'Sirf ' + pool.length + ' ' + (ui.includeDraft ? 'verified+draft' : 'verified') +
+    if ((pool.totalCount != null ? pool.totalCount : pool.length) < want) {
+      return 'Sirf ' + (pool.totalCount != null ? pool.totalCount : pool.length) + ' ' + (ui.includeDraft ? 'verified+draft' : 'verified') +
         ' sawal mile, ' + want + ' chahiyein. Count kam karein, filters badlein' +
         (ui.includeDraft ? '.' : ', ya "Include draft" on karein — draft khamoshi se shamil nahi honge.');
     }
@@ -756,9 +884,10 @@
       applyingCloudSettings = false;
     }
     syncAllControls();
-    renderBank();
-    renderVideos();
-    renderDashboard();
+    updateNavCounts();
+    if (currentView === 'bank') renderBank();
+    else if (currentView === 'videos') renderVideos();
+    else if (currentView === 'dashboard') renderDashboard();
     renderKeyBoxes();
     if (currentView === 'design') renderDesignStudio();
   }
@@ -1061,7 +1190,7 @@
   function renderTopicList() {
     var list = $('topicList');
     list.innerHTML = '';
-    var topics = ['All topics'].concat(Bank.topics());
+    var topics = ['All topics'].concat(bankIndex().topicNames);
     topics.forEach(function (t) {
       var b = document.createElement('button');
       b.type = 'button';
@@ -1072,7 +1201,6 @@
         ui.topic = t;
         $('topicValue').textContent = t;
         saveUI();
-        renderTopicList();
         renderTopicChips();
         updateQuestionsRow();
         closePickers();
@@ -1156,6 +1284,9 @@
   /* ---------- bank section ---------- */
 
   function distinctField(field) {
+    var idx = bankIndex();
+    if (field === 'subject') return idx.subjectNames;
+    if (field === 'chapter') return idx.chapterNames;
     var seen = {};
     Bank.all.forEach(function (q) {
       var v = String(q[field] || '').trim();
@@ -1169,6 +1300,9 @@
     var sel = $(id);
     if (!sel) return;
     var keep = current || '';
+    var sig = values.join('|') + '#' + keep;
+    if (sel.getAttribute('data-sig') === sig) return; // dobara na banao
+    sel.setAttribute('data-sig', sig);
     sel.innerHTML = '';
     var all = document.createElement('option');
     all.value = ''; all.textContent = allLabel;
@@ -1181,12 +1315,10 @@
     sel.value = values.indexOf(keep) >= 0 ? keep : '';
   }
   function renderFilterOptions() {
+    // Sirf New Video wale selects — Bank ab step-wise hai (mock).
     fillFilterSelect('nvSubject', distinctField('subject'), ui.subject, 'All subjects');
     fillFilterSelect('nvChapter', distinctField('chapter'), ui.chapter, 'All chapters');
-    fillFilterSelect('bankSubject', distinctField('subject'), bankSubject, 'All subjects');
-    fillFilterSelect('bankChapter', distinctField('chapter'), bankChapter, 'All chapters');
     if ($('nvClass')) $('nvClass').value = ui.classLevel || '';
-    if ($('bankClass')) $('bankClass').value = bankClass || '';
   }
   function matchesClassSubjectChapter(q, classLevel, subject, chapter) {
     function norm(v) {
@@ -1197,59 +1329,215 @@
     if (chapter && norm(q.chapter) !== norm(chapter)) return false;
     return true;
   }
+  var haystackCache = (typeof WeakMap !== 'undefined') ? new WeakMap() : null;
+  function haystack(q) {
+    if (haystackCache && haystackCache.has(q)) return haystackCache.get(q);
+    var text = [q.question, topicOf(q), (q.options || []).join(' '),
+      q.explanation, q.source, q.chapter, q.subject,
+      q.classLevel, q.objective, q.certificate, q.notes]
+      .join(' ').toLowerCase();
+    if (haystackCache) haystackCache.set(q, text);
+    return text;
+  }
   function shownBankQuestions() {
     var text = bankSearchText.trim().toLowerCase();
-    return Bank.all.map(function (q, i) { return { q: q, index: i }; }).filter(function (row) {
-      if (bankTopic !== 'All topics' && topicOf(row.q) !== bankTopic) return false;
-      if (!matchesClassSubjectChapter(row.q, bankClass, bankSubject, bankChapter)) return false;
-      if (bankFilter !== 'all' && questionStatus(row.q) !== bankFilter) return false;
-      if (!text) return true;
-      return [row.q.question, topicOf(row.q), row.q.options.join(' '),
-        row.q.explanation, row.q.source, row.q.chapter, row.q.subject,
-        row.q.classLevel, row.q.objective, row.q.certificate, row.q.notes]
-        .join(' ').toLowerCase().indexOf(text) >= 0;
-    });
+    var all = Bank.all;
+    var rows = [];
+    for (var i = 0; i < all.length; i++) {
+      var q = all[i];
+      if (bankTopic !== 'All topics' && topicOf(q) !== bankTopic) continue;
+      if (bankClass && String(q.classLevel || '').replace(/^class\s+/i, '').trim() !== bankClass) continue;
+      if (bankLang && langOf(q) !== bankLang) continue;
+      if (bankSubject && String(q.subject || '').trim() !== bankSubject) continue;
+      if (bankChapter && String(q.chapter || '').trim() !== bankChapter) continue;
+      if (bankSource && sourceKind(q) !== bankSource) continue;
+      if (bankFilter !== 'all' && questionStatus(q) !== bankFilter) continue;
+      if (text && haystack(q).indexOf(text) < 0) continue;
+      rows.push({ q: q, index: i });
+    }
+    if (bankUnusedFirst) {
+      rows.sort(function (a, b) {
+        return ((a.q.usedCount || 0) - (b.q.usedCount || 0)) || (a.index - b.index);
+      });
+    }
+    return rows;
   }
 
-  // Owner order 2026-12-24: bank topic-wise. Topic chips on top
-  // (All + har topic apni count ke sath), phir har topic ka apna
-  // section — header mein count, selected count, Select/Clear topic
-  // aur band/kholne ka chevron. Sawal ki line poori chauraai leti
-  // hai; Use/Edit chhote pill button meta line ke daayein hain.
-  function renderBankTopicChips() {
-    var wrap = $('bankTopicChips');
-    if (!wrap) return;
-    var counts = {};
-    Bank.all.forEach(function (q) { counts[topicOf(q)] = (counts[topicOf(q)] || 0) + 1; });
-    var topics = Object.keys(counts).sort(function (a, b) { return a.localeCompare(b); });
-    if (bankTopic !== 'All topics' && topics.indexOf(bankTopic) < 0) bankTopic = 'All topics';
-    wrap.innerHTML = '';
-    ['All topics'].concat(topics).forEach(function (t) {
+  /* Bank mock apply (owner approve 2026-12-24): step-wise select —
+     1 Class, 2 Language, 3 Subject (sheet), 4 Chapter chips, phir
+     search/filters, path box, quick select. Purani lambi topic-pill
+     list khatam. Sirf 50 cards ek waqt mein (hang fix). */
+  function bankResetShown() { bankShown = 50; }
+  function renderBankSteps() {
+    var idx = bankIndex();
+    var classSeg = $('bankClassSeg');
+    if (classSeg) {
+      classSeg.innerHTML = '';
+      [['', 'All', Bank.count], ['9', 'Class 9', idx.classCounts['9'] || 0],
+       ['10', 'Class 10', idx.classCounts['10'] || 0],
+       ['11', 'Class 11', idx.classCounts['11'] || 0],
+       ['12', 'Class 12', idx.classCounts['12'] || 0]].forEach(function (item) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = bankClass === item[0] ? 'active' : '';
+        b.setAttribute('aria-pressed', String(bankClass === item[0]));
+        b.innerHTML = esc(item[1]) + '<small>' + item[2].toLocaleString() + '</small>';
+        b.addEventListener('click', function () {
+          bankClass = item[0];
+          if (item[0] === '12' && !item[2]) {
+            toast('Class 12 ke sawal jald aa rahe hain — abhi bank mein 0 hain.');
+          }
+          bankResetShown(); renderBank();
+        });
+        classSeg.appendChild(b);
+      });
+    }
+    var langSeg = $('bankLangSeg');
+    if (langSeg) {
+      langSeg.innerHTML = '';
+      [['', 'Both'], ['ur', 'اردو Urdu'], ['en', 'English']].forEach(function (item) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = bankLang === item[0] ? 'active' : '';
+        b.setAttribute('aria-pressed', String(bankLang === item[0]));
+        b.textContent = item[1];
+        b.addEventListener('click', function () {
+          bankLang = item[0]; bankResetShown(); renderBank();
+        });
+        langSeg.appendChild(b);
+      });
+    }
+    var subjBtn = $('bankSubjectBtn');
+    if (subjBtn) {
+      var subjCount = bankSubject ? subjectCount(bankClass, bankLang, bankSubject) : 0;
+      subjBtn.innerHTML = '<span class="s-name">' +
+        esc(bankSubject || 'All subjects') + '</span>' +
+        '<span class="s-sub">' + (bankSubject
+          ? subjCount.toLocaleString() + ' sawal — badalne ke liye dabayen'
+          : 'Subject chunein — counts ke sath list khulegi') + '</span>' +
+        '<span class="s-chev">⌄</span>';
+    }
+    var chWrap = $('bankChapterChips');
+    if (chWrap) {
+      var counts = chapterCountsFor(bankClass, bankLang, bankSubject);
+      var chapters = Object.keys(counts).sort(function (a, b) {
+        return a.localeCompare(b, undefined, { numeric: true });
+      });
+      if (bankChapter && chapters.indexOf(bankChapter) < 0) bankChapter = '';
+      chWrap.innerHTML = '';
+      [['', 'All chapters']].concat(chapters.map(function (c) {
+        return [c, 'Ch ' + c + ' · ' + counts[c].toLocaleString()];
+      })).forEach(function (item) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'topic-chip' + (bankChapter === item[0] ? ' active' : '');
+        b.setAttribute('aria-pressed', String(bankChapter === item[0]));
+        b.textContent = item[1];
+        b.addEventListener('click', function () {
+          bankChapter = item[0]; bankResetShown(); renderBank();
+        });
+        chWrap.appendChild(b);
+      });
+    }
+    document.querySelectorAll('#bankSourceSeg button').forEach(function (b) {
+      var on = (b.getAttribute('data-source') || '') === bankSource;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+    if ($('bankUnusedFirst')) $('bankUnusedFirst').checked = bankUnusedFirst;
+  }
+  function openSubjectSheet() {
+    var sheet = $('subjectSheet');
+    var grid = $('subjectSheetGrid');
+    if (!sheet || !grid) return;
+    var idx = bankIndex();
+    grid.innerHTML = '';
+    var items = [];
+    var allCount = 0;
+    idx.subjectNames.forEach(function (name) {
+      var n = subjectCount(bankClass, bankLang, name);
+      if (n > 0) { items.push([name, name, n]); allCount += n; }
+    });
+    items.unshift(['', 'All subjects', allCount || Bank.count]);
+    items.forEach(function (item) {
       var b = document.createElement('button');
       b.type = 'button';
-      b.className = 'topic-chip' + (bankTopic === t ? ' active' : '');
-      b.setAttribute('aria-pressed', String(bankTopic === t));
-      b.innerHTML = esc(t) + ' <span class="n">' + (t === 'All topics' ? Bank.count : counts[t]) + '</span>';
-      b.addEventListener('click', function () { bankTopic = t; renderBank(); });
-      wrap.appendChild(b);
+      b.className = 'subject-tile' + (bankSubject === item[0] ? ' active' : '');
+      b.innerHTML = '<span class="t-name">' + esc(item[1]) + '</span>' +
+        '<span class="t-count">' + item[2].toLocaleString() + ' sawal</span>';
+      b.addEventListener('click', function () {
+        bankSubject = item[0];
+        bankChapter = '';
+        closeSubjectSheet();
+        bankResetShown(); renderBank();
+      });
+      grid.appendChild(b);
     });
+    sheet.hidden = false;
+    if ($('sheetBackdrop')) $('sheetBackdrop').hidden = false;
+  }
+  function closeSubjectSheet() {
+    if ($('subjectSheet')) $('subjectSheet').hidden = true;
+    if ($('sheetBackdrop') && $('moreSheet').hidden) $('sheetBackdrop').hidden = true;
+  }
+  function bankPathText(rowsLength) {
+    var parts = [];
+    parts.push(bankClass ? 'Class ' + bankClass : 'Tamam classes');
+    parts.push(bankLang === 'ur' ? 'اردو' : bankLang === 'en' ? 'English' : 'Urdu + English');
+    parts.push(bankSubject || 'All subjects');
+    parts.push(bankChapter ? 'Chapter ' + bankChapter : 'All chapters');
+    if (bankSource) parts.push(bankSource);
+    if (bankFilter !== 'all') parts.push(bankFilter);
+    if (bankSearchText.trim()) parts.push('"' + bankSearchText.trim() + '"');
+    return parts.join(' → ') + '  =  ' + rowsLength.toLocaleString() + ' sawal';
+  }
+  function updateSelectionTray() {
+    var selected = selectionSet().length;
+    if ($('selectedCount')) $('selectedCount').textContent = selected + ' selected';
+    if ($('bankSelectionBar')) $('bankSelectionBar').hidden = selected === 0;
+    if ($('selectionBarText')) {
+      $('selectionBarText').textContent = selected + ' selected · ' +
+        voiceRequestsFor(selected) + ' Gemini request' +
+        (voiceRequestsFor(selected) === 1 ? '' : 's');
+    }
+  }
+  function quickSelectBank(n) {
+    var rows = shownBankQuestions().filter(function (r) {
+      return questionStatus(r.q) !== 'flagged';
+    });
+    rows.sort(function (a, b) {
+      return ((a.q.usedCount || 0) - (b.q.usedCount || 0)) || (a.index - b.index);
+    });
+    var picked = rows.slice(0, n);
+    if (!picked.length) { toast('Is selection mein koi sawal nahi.'); return; }
+    exactQuestions = null;
+    setSelection(picked.map(function (r) { return questionKey(r.q); }));
+    renderBank();
+    toast(picked.length + ' sawal select ho gaye (unused pehle) — ' +
+      voiceRequestsFor(picked.length) + ' Gemini requests.');
   }
 
   function bankQuestionRow(row, localNo) {
     var q = row.q;
     var status = questionStatus(q);
+    var urdu = langOf(q) === 'ur';
+    var letters = urdu ? ['الف', 'ب', 'ج', 'د'] : ['A', 'B', 'C', 'D'];
     var div = document.createElement('div');
     div.className = 'qrow' + (isSelected(q) ? ' selected' : '');
     div.innerHTML =
       '<input type="checkbox" class="tick" aria-label="Select question" ' + (isSelected(q) ? 'checked' : '') + ' />' +
-      '<div class="body"><div class="q">' + localNo + '. ' + esc(q.question) + '</div>' +
-      '<div class="opts"><span><b>A)</b> ' + esc(q.options[0]) + '</span><span><b>B)</b> ' + esc(q.options[1]) +
-      '</span><span><b>C)</b> ' + esc(q.options[2]) + '</span><span><b>D)</b> ' + esc(q.options[3]) + '</span></div>' +
+      '<div class="body"' + (urdu ? ' dir="rtl" lang="ur"' : '') + '><div class="q">' + localNo + '. ' + esc(q.question) + '</div>' +
+      '<div class="opts opts-2x2">' + q.options.map(function (o, i) {
+        var correct = 'ABCD'[i] === q.correct;
+        return '<span class="opt' + (correct ? ' correct' : '') + '"><b>' + letters[i] +
+          (urdu ? '' : ')') + '</b> ' + esc(o) + (correct ? ' ✓' : '') + '</span>';
+      }).join('') + '</div>' +
       '<div class="meta"><span class="badge ' + status + '">' + status + '</span>' +
       '<span class="badge ready">Answer: ' + esc(q.correct) + '</span>' +
       (q.classLevel ? '<span class="badge topic">Class ' + esc(q.classLevel) + '</span>' : '') +
       (q.subject ? '<span class="badge topic">' + esc(q.subject) + '</span>' : '') +
       (q.chapter ? '<span class="badge topic">Ch ' + esc(q.chapter) + '</span>' : '') +
+      (sourceKind(q) ? '<span class="badge topic">' + esc(sourceKind(q)) + '</span>' : '') +
       ((q.usedCount || 0) > 0
         ? '<span class="badge used">Used ×' + q.usedCount +
           (q.lastUsedAt ? ' · ' + esc(String(q.lastUsedAt).slice(0, 10)) : '') + '</span>'
@@ -1259,19 +1547,20 @@
       '<button type="button" class="mini-btn delete-one" title="Delete question">🗑 Delete</button></span></div></div>';
     div.querySelector('input[type=checkbox]').addEventListener('change', function (ev) {
       exactQuestions = null;
-      var keys = selectionSet();
+      var keys = selectionSet().slice();
       var key = questionKey(q);
       if (ev.target.checked && keys.indexOf(key) < 0) keys.push(key);
       if (!ev.target.checked) keys = keys.filter(function (k) { return k !== key; });
       setSelection(keys);
-      renderBank();
+      div.classList.toggle('selected', ev.target.checked);
+      updateSelectionTray(); // poora bank dobara nahi banta — hang fix
     });
     div.querySelector('.use-one').addEventListener('click', function () {
-      var keys = selectionSet();
+      var keys = selectionSet().slice();
       if (keys.indexOf(questionKey(q)) < 0) keys.push(questionKey(q));
       setSelection(keys);
       ui.pickMode = 'manual';
-      saveUI(); syncPickSeg(); renderBank();
+      saveUI(); syncPickSeg();
       showView('new');
       toast('Sawal select ho gaya — Manual pick mein hai.');
     });
@@ -1289,91 +1578,49 @@
   }
 
   function renderBank() {
-    renderBankTopicChips();
-    renderFilterOptions();
+    if (currentView !== 'bank') { updateNavCounts(); return; }
+    renderBankSteps();
     var rows = shownBankQuestions();
-    var topicCount = Bank.topics().length;
-    $('bankSummary').textContent = Bank.count + ' question' + (Bank.count === 1 ? '' : 's') +
-      ' · ' + topicCount + ' topic' + (topicCount === 1 ? '' : 's') +
-      (rows.length !== Bank.count ? ' · showing ' + rows.length : '') + '.';
+    var idx = bankIndex();
+    $('bankSummary').textContent = Bank.count.toLocaleString() + ' sawal bank mein · ' +
+      idx.topicNames.length + ' topics · is selection mein ' +
+      rows.length.toLocaleString() + '.';
+    if ($('bankPath')) $('bankPath').textContent = bankPathText(rows.length);
     if ($('bankCloudStatus')) $('bankCloudStatus').textContent = Bank.cloudStatusText();
     var list = $('bankRows');
     list.innerHTML = '';
     if (!rows.length) {
-      list.innerHTML = '<p class="empty">Is topic/filter/search mein koi sawal nahi. Sample load karein ya CSV import karein.</p>';
+      list.innerHTML = '<p class="empty">Is selection mein koi sawal nahi — class/language/subject/chapter badal kar dekhein.</p>';
     }
-    // Group by topic, topics A–Z, sawal apne asal order mein.
-    var groups = {};
-    var order = [];
-    rows.forEach(function (row) {
-      var t = topicOf(row.q);
-      if (!groups[t]) { groups[t] = []; order.push(t); }
-      groups[t].push(row);
+    var frag = document.createDocumentFragment();
+    rows.slice(0, bankShown).forEach(function (row, i) {
+      frag.appendChild(bankQuestionRow(row, i + 1));
     });
-    order.sort(function (a, b) { return a.localeCompare(b); });
-    var shownTotal = 0;
-    order.forEach(function (topic) {
-      var groupRows = groups[topic];
-      var selectedInTopic = groupRows.filter(function (r) { return isSelected(r.q); }).length;
-      var section = document.createElement('div');
-      section.className = 'topic-section';
-      var collapsed = !!bankCollapsedTopics[topic];
-      var head = document.createElement('div');
-      head.className = 'topic-head';
-      head.innerHTML =
-        '<button type="button" class="topic-toggle" aria-expanded="' + String(!collapsed) + '">' +
-        '<span class="topic-name">' + esc(topic) + '</span>' +
-        '<span class="topic-count">' + groupRows.length + ' question' + (groupRows.length === 1 ? '' : 's') +
-        (selectedInTopic ? ' · ' + selectedInTopic + ' selected' : '') + '</span>' +
-        '<span class="chev">' + (collapsed ? '›' : '⌄') + '</span></button>' +
-        '<button type="button" class="mini-btn topic-select">' +
-        (selectedInTopic === groupRows.length ? 'Clear topic' : 'Select topic') + '</button>';
-      head.querySelector('.topic-toggle').addEventListener('click', function () {
-        bankCollapsedTopics[topic] = !bankCollapsedTopics[topic];
-        renderBank();
-      });
-      head.querySelector('.topic-select').addEventListener('click', function () {
-        var keys = selectionSet();
-        var allOn = selectedInTopic === groupRows.length;
-        groupRows.forEach(function (r) {
-          var key = questionKey(r.q);
-          if (allOn) keys = keys.filter(function (k) { return k !== key; });
-          else if (keys.indexOf(key) < 0) keys.push(key);
-        });
-        setSelection(keys);
-        renderBank();
-      });
-      section.appendChild(head);
-      if (!collapsed) {
-        groupRows.forEach(function (row, i) {
-          if (shownTotal >= bankShown) return;
-          shownTotal++;
-          section.appendChild(bankQuestionRow(row, i + 1));
-        });
-      }
-      list.appendChild(section);
-    });
+    list.appendChild(frag);
     var moreBtn = $('bankShowMoreBtn');
     if (moreBtn) {
       moreBtn.hidden = rows.length <= bankShown;
-      moreBtn.textContent = 'Show more (' + Math.min(bankShown, rows.length) +
-        ' / ' + rows.length + ' dikh rahe hain)';
+      moreBtn.textContent = 'Show more (' + Math.min(bankShown, rows.length).toLocaleString() +
+        ' / ' + rows.length.toLocaleString() + ' dikh rahe hain)';
     }
-    var selected = selectionSet().length;
-    $('selectedCount').textContent = selected + ' selected';
-    $('bankSelectionBar').hidden = selected === 0;
-    $('selectionBarText').textContent = selected + ' selected';
-    var shownKeys = rows.map(function (r) { return questionKey(r.q); });
-    var shownSelected = shownKeys.filter(function (k) { return selectionSet().indexOf(k) >= 0; }).length;
+    updateSelectionTray();
+    var shownKeys = rows.slice(0, bankShown).map(function (r) { return questionKey(r.q); });
+    selectionSet();
+    var shownSelected = shownKeys.filter(function (k) { return cachedSelectionSet[k]; }).length;
     var allBox = $('selectAllShown');
-    allBox.checked = shownKeys.length > 0 && shownSelected === shownKeys.length;
-    allBox.indeterminate = shownSelected > 0 && shownSelected < shownKeys.length;
-    renderTopicList();
-    renderTopicChips();
-    updateQuestionsRow();
-    renderQuestionList();
-    renderReview();
-    renderDashboard();
+    if (allBox) {
+      allBox.checked = shownKeys.length > 0 && shownSelected === shownKeys.length;
+      allBox.indeterminate = shownSelected > 0 && shownSelected < shownKeys.length;
+    }
+    updateNavCounts();
+  }
+  function updateNavCounts() {
+    var idx = bankIndex();
+    if ($('navBankCount')) $('navBankCount').textContent = Bank.count.toLocaleString();
+    var reviewCount = idx.reviewList.length + guardFoundList.length;
+    ['navReviewCount', 'sheetReviewCount'].forEach(function (id) {
+      if ($(id)) $(id).textContent = reviewCount;
+    });
   }
 
   function openQuestionForm(index, returnView) {
@@ -1440,24 +1687,53 @@
     });
   }
 
+  // Review queue: draft/flagged foran (index se). Verified sawalon
+  // ka narration-guard check pehle har render par 16,828 sawalon par
+  // chalta tha — full hang. Ab woh sirf Review khulne par chhote
+  // hisson mein peeche chalta hai, screen rukti nahi.
+  var guardFoundList = [];
+  var guardScanVersion = '';
+  var guardScanTimer = null;
   function reviewQueue() {
+    return bankIndex().reviewList.concat(guardFoundList);
+  }
+  function startGuardScan() {
+    var version = bankIndex().version;
+    if (guardScanVersion === version) return;
+    guardScanVersion = version;
+    guardFoundList = [];
+    if (guardScanTimer) clearTimeout(guardScanTimer);
+    var all = Bank.all;
     var decided = reviewMap();
-    return Bank.all.filter(function (q) {
-      if (questionStatus(q) !== 'verified') return true;
-      // Verified lekin narration guard masla hai aur owner ne abhi
-      // Keep nahi kiya — review mein dikhao.
-      return decided[questionKey(q)] !== 'verified' &&
-        localIssues(q).length > localIssues(q, false).length;
-    });
+    var i = 0;
+    function step() {
+      guardScanTimer = null;
+      if (guardScanVersion !== bankIndex().version) return;
+      var end = Math.min(all.length, i + 200);
+      for (; i < end; i++) {
+        var q = all[i];
+        if (questionStatus(q) !== 'verified') continue;
+        if (decided[questionKey(q)] === 'verified') continue;
+        if (localIssues(q).length > localIssues(q, false).length) {
+          guardFoundList.push(q);
+        }
+      }
+      if (i < all.length) {
+        guardScanTimer = setTimeout(step, 50);
+      } else {
+        updateNavCounts();
+        if (currentView === 'review') renderReview();
+        if (currentView === 'dashboard') renderDashboard();
+      }
+    }
+    guardScanTimer = setTimeout(step, 50);
   }
   function renderReview() {
     var wrap = $('reviewRows');
-    if (!wrap) return;
+    if (!wrap || currentView !== 'review') return;
+    startGuardScan();
     var queue = reviewQueue();
-    ['navReviewCount', 'sheetReviewCount'].forEach(function (id) {
-      if ($(id)) $(id).textContent = queue.length;
-    });
-    if ($('navBankCount')) $('navBankCount').textContent = Bank.count;
+    updateNavCounts();
     wrap.innerHTML = '';
     if (!queue.length) {
       wrap.innerHTML = '<p class="empty">Review queue khaali hai — tamam sawal verified hain. ✓</p>';
@@ -1503,7 +1779,7 @@
         ev.target.textContent = 'Check ho raha hai…';
         checkOneQuestion(q).then(function (r) {
           toast(r.ok ? 'Check theek hai.' : 'Check mein ' + r.issues.length + ' masla/maslay mile.');
-          renderBank();
+          renderReview();
         });
       });
       div.querySelector('.edit-review').addEventListener('click', function () {
@@ -1528,19 +1804,19 @@
         statusCache = (typeof WeakMap !== 'undefined') ? new WeakMap() : null;
         saveJSON(CHECKS_KEY, map);
         toast('Sahi jawab ' + suggested + ' lag gaya — Keep karne se pehle khud bhi dekh lein.');
-        renderBank();
+        renderReview();
       });
       div.querySelector('.keep').addEventListener('click', function () {
         setQuestionStatus(q, 'verified');
         toast(basicValid(q)
           ? 'Verified — ab video mein chalega.'
           : 'Keep save ho gaya, lekin structure theek nahi (4 options/correct) — sawal draft hi rahega.');
-        renderBank();
+        renderReview();
       });
       div.querySelector('.reject').addEventListener('click', function () {
         setQuestionStatus(q, 'flagged');
         toast('Flagged — auto-pick se bahir, delete nahi hua.');
-        renderBank();
+        renderReview();
       });
       wrap.appendChild(div);
     });
@@ -1693,22 +1969,23 @@
 
   function renderDashboard() {
     var stats = $('dashStats');
-    if (!stats) return;
+    if (!stats || currentView !== 'dashboard') return;
     // Bank/import ki haalat Dashboard par bhi dikhe — owner ko
     // sirf "10 sawal" dekh kar andaza na lagana pare.
     if ($('dashBankStatus')) $('dashBankStatus').textContent = Bank.cloudStatusText();
-    var verified = Bank.all.filter(function (q) { return questionStatus(q) === 'verified'; }).length;
-    var queue = reviewQueue().length;
+    var idx = bankIndex();
+    var verified = idx.statusCounts.verified || 0;
+    var queue = idx.reviewList.length + guardFoundList.length;
     var videos = videoHistory();
     var picked = pickedQuestions().length;
     stats.innerHTML =
-      '<div class="stat"><div class="k">Question Bank</div><div class="v">' + Bank.count + '</div><div class="d">' + Bank.topics().length + ' topics</div></div>' +
+      '<div class="stat"><div class="k">Question Bank</div><div class="v">' + Bank.count + '</div><div class="d">' + idx.topicNames.length + ' topics</div></div>' +
       '<div class="stat"><div class="k">Verified</div><div class="v">' + verified + '</div><div class="d">' + queue + ' review mein</div></div>' +
       '<div class="stat"><div class="k">Videos bani</div><div class="v">' + videos.length + '</div><div class="d">is browser mein</div></div>' +
       '<div class="stat"><div class="k">Agli video</div><div class="v">' + picked + ' <small>sawal</small></div><div class="d">' + voiceRequestsFor(picked) + ' Gemini requests · think ' + ui.thinkTime + 's</div></div>';
     var quick = $('quickTopics');
     quick.innerHTML = '';
-    ['Real Estate', 'Insurance', 'Personal Finance'].concat(Bank.topics()).filter(function (t, i, a) {
+    ['Real Estate', 'Insurance', 'Personal Finance'].concat(idx.topicNames).filter(function (t, i, a) {
       return a.indexOf(t) === i;
     }).slice(0, 8).forEach(function (t) {
       var b = document.createElement('button');
@@ -1717,10 +1994,10 @@
       b.setAttribute('aria-pressed', String(ui.topic === t));
       b.textContent = t;
       b.addEventListener('click', function () {
-        ui.topic = Bank.topics().indexOf(t) >= 0 ? t : 'All topics';
+        ui.topic = bankIndex().topicNames.indexOf(t) >= 0 ? t : 'All topics';
         $('videoTopic').value = t;
         $('topicValue').textContent = ui.topic;
-        saveUI(); renderTopicList(); renderTopicChips(); updateQuestionsRow(); renderDashboard();
+        saveUI(); updateQuestionsRow();
         showView('new');
       });
       quick.appendChild(b);
@@ -1741,7 +2018,7 @@
     var wrap = $('topicChips');
     if (!wrap) return;
     wrap.innerHTML = '';
-    ['All topics'].concat(Bank.topics()).forEach(function (t) {
+    ['All topics'].concat(bankIndex().topicNames).forEach(function (t) {
       var b = document.createElement('button');
       b.type = 'button';
       b.className = 'chip' + (ui.topic === t ? ' active' : '');
@@ -1751,7 +2028,7 @@
         ui.topic = t;
         if (t !== 'All topics') $('videoTopic').value = t;
         $('topicValue').textContent = t;
-        saveUI(); renderTopicList(); renderTopicChips(); updateQuestionsRow(); renderDashboard();
+        saveUI(); renderTopicChips(); updateQuestionsRow();
       });
       wrap.appendChild(b);
     });
@@ -1848,7 +2125,12 @@
       designPage = idx >= 0 ? Math.floor(idx / 12) : 0;
       renderDesignStudio(); renderLivePreview();
     }
-    if (name === 'new') renderLivePreview();
+    if (name === 'new') {
+      renderFilterOptions();
+      renderTopicChips();
+      updateQuestionsRow();
+      renderLivePreview();
+    }
   }
 
   function syncThinkSegs() {
@@ -2736,6 +3018,7 @@
       $('moreBtn').setAttribute('aria-expanded', String(open));
     });
     $('sheetBackdrop').addEventListener('click', function () {
+      if ($('subjectSheet')) $('subjectSheet').hidden = true;
       $('moreSheet').hidden = true;
       $('sheetBackdrop').hidden = true;
       $('moreBtn').setAttribute('aria-expanded', 'false');
@@ -2873,12 +3156,21 @@
       Bank.syncFromCloud(); // password lagte hi bank Cloudflare se aata hai
       toast('Settings save ho gayin.');
     });
+    var bankUpdatedTimer = null;
     window.addEventListener('one-studio-bank-updated', function () {
+      // Hang fix: pehle har chhoti state tabdeeli (loading/saving/
+      // cloud) par bank+dashboard+review+topics sab dobara bante
+      // thay. Ab lagatar events ek ho jate hain aur sirf khuli
+      // screen banti hai; baqi screens khulne par banti hain.
       autoPoolCache = null;
-      renderBank();
-      renderDashboard();
-      renderTopicList();
-      updateQuestionsRow();
+      clearTimeout(bankUpdatedTimer);
+      bankUpdatedTimer = setTimeout(function () {
+        updateNavCounts();
+        if (currentView === 'bank') renderBank();
+        else if (currentView === 'dashboard') renderDashboard();
+        else if (currentView === 'review') renderReview();
+        else if (currentView === 'new') { renderTopicChips(); updateQuestionsRow(); }
+      }, 60);
     });
     if ($('bankCloudRefreshBtn')) {
       $('bankCloudRefreshBtn').addEventListener('click', function () {
@@ -2894,25 +3186,33 @@
       clearTimeout(bankSearchTimer);
       bankSearchTimer = setTimeout(function () {
         bankSearchText = $('bankSearch').value;
-        bankShown = 200;
+        bankResetShown();
         renderBank();
-      }, 250);
+      }, 300);
     });
-    [['bankClass', function (v) { bankClass = v; }],
-     ['bankSubject', function (v) { bankSubject = v; }],
-     ['bankChapter', function (v) { bankChapter = v; }]].forEach(function (pair) {
-      if ($(pair[0])) $(pair[0]).addEventListener('change', function () {
-        pair[1]($(pair[0]).value);
-        bankShown = 200;
-        renderBank();
+    if ($('bankSubjectBtn')) $('bankSubjectBtn').addEventListener('click', openSubjectSheet);
+    if ($('subjectSheetClose')) $('subjectSheetClose').addEventListener('click', closeSubjectSheet);
+    document.querySelectorAll('#bankSourceSeg button').forEach(function (b) {
+      b.addEventListener('click', function () {
+        bankSource = b.getAttribute('data-source') || '';
+        bankResetShown(); renderBank();
+      });
+    });
+    if ($('bankUnusedFirst')) $('bankUnusedFirst').addEventListener('change', function () {
+      bankUnusedFirst = $('bankUnusedFirst').checked;
+      bankResetShown(); renderBank();
+    });
+    document.querySelectorAll('[data-quick-select]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        quickSelectBank(parseInt(b.getAttribute('data-quick-select'), 10) || 10);
       });
     });
     if ($('bankShowMoreBtn')) $('bankShowMoreBtn').addEventListener('click', function () {
-      bankShown += 200;
+      bankShown += 50;
       renderBank();
     });
     if ($('reviewShowMoreBtn')) $('reviewShowMoreBtn').addEventListener('click', function () {
-      reviewShown += 100;
+      reviewShown += 50;
       renderReview();
     });
     if ($('reviewCheckAllBtn')) $('reviewCheckAllBtn').addEventListener('click', function () {
@@ -2937,7 +3237,7 @@
           $('reviewCheckStatus').textContent = done + ' sawal check ho gaye.';
         }
         toast(done + ' sawal check ho gaye.');
-        renderBank();
+        renderReview();
       });
     });
     if ($('resetUsedBtn')) $('resetUsedBtn').addEventListener('click', function () {
@@ -2962,7 +3262,7 @@
     document.querySelectorAll('#bankFilter button').forEach(function (b) {
       b.addEventListener('click', function () {
         bankFilter = b.getAttribute('data-filter');
-        bankShown = 200;
+        bankResetShown();
         document.querySelectorAll('#bankFilter button').forEach(function (x) {
           x.classList.toggle('active', x === b);
           x.setAttribute('aria-pressed', String(x === b));
@@ -2981,10 +3281,13 @@
       setSelection(keys);
       renderBank();
     });
-    $('clearSelectionBtn').addEventListener('click', function () {
-      exactQuestions = null;
-      setSelection([]);
-      renderBank();
+    ['clearSelectionBtn', 'clearSelectionBtn2'].forEach(function (id) {
+      if (!$(id)) return;
+      $(id).addEventListener('click', function () {
+        exactQuestions = null;
+        setSelection([]);
+        renderBank();
+      });
     });
     $('useSelectedBtn').addEventListener('click', function () {
       var selected = selectionSet().length;
@@ -3085,12 +3388,14 @@
       exactQuestions = null;
       changed = true;
     }
-    if (keys[SELECTION_KEY]) { cachedSelection = null; changed = true; }
+    if (keys[SELECTION_KEY]) { cachedSelection = null; cachedSelectionSet = null; changed = true; }
     if (keys[REVIEW_KEY]) { cachedReviewMap = null; changed = true; }
     if (keys[CHECKS_KEY]) { cachedAiMap = null; changed = true; }
     if (keys[SELECTION_KEY] || keys[REVIEW_KEY] || keys[CHECKS_KEY] ||
         keys['one-studio-web-bank-v1'] || keys['one-studio-web-bank-meta-v1']) {
       guardCache = {};
+      statusVersion++;
+      cachedSelectionSet = null;
       statusCache = (typeof WeakMap !== 'undefined') ? new WeakMap() : null;
     }
     if (keys[SETTINGS_KEY]) { loadUI(); changed = true; }
@@ -3111,14 +3416,16 @@
     if (!changed && !keys[LOOKS_KEY] && !keys[VIDEOS_KEY]) return;
 
     syncAllControls();
-    renderBank();
-    renderTopicChips();
-    renderTopicList();
-    updateQuestionsRow();
-    renderDashboard();
-    renderVideos();
-    if (currentView === 'design') renderDesignStudio();
-    if (currentView === 'new' || currentView === 'design') renderLivePreview();
+    updateNavCounts();
+    if (currentView === 'bank') renderBank();
+    else if (currentView === 'dashboard') renderDashboard();
+    else if (currentView === 'review') renderReview();
+    else if (currentView === 'videos') renderVideos();
+    else if (currentView === 'new') {
+      renderTopicChips(); updateQuestionsRow(); renderLivePreview();
+    } else if (currentView === 'design') {
+      renderDesignStudio(); renderLivePreview();
+    }
 
     if (keepId && $(keepId) && keepValue != null && $(keepId).value !== keepValue) {
       $(keepId).value = keepValue;
@@ -3363,7 +3670,7 @@
         } else {
           toast('Import failed: ' + (result.errors[0] || 'no questions found.'));
         }
-        bankShown = 200;
+        bankResetShown();
         renderBank();
       };
       reader.readAsText(file);
@@ -3567,9 +3874,8 @@
     finUpdateCount();
 
     initShell();
-    renderBank();
-    renderTemplateList();
-    renderVideos();
+    // Hang fix: app khulte hi bank/review/videos sab nahi bante —
+    // sirf Dashboard. Baqi screens khulne par banti hain.
     syncAllControls();
     watchMultiTab();
     watchUnlock();

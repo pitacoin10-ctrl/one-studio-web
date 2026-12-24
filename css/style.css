@@ -427,3 +427,40 @@ input[type=file]{width:100%;border:1.5px dashed var(--line);border-radius:11px;p
 @media (max-width:640px){.filter-row select{min-width:100px}.review-row{flex-direction:column}.review-row .acts{margin-left:0}}
 /* Chhote bug fix 2026-12-24: copy/thumbnail fail ka toast alag rang mein */
 .toast.error{background:#8f1d1d}
+
+/* Bank professional mock apply + hang fix (2026-12-24) */
+.bank-steps{padding:16px}
+.step-head{display:flex;align-items:center;gap:9px;margin:14px 0 9px}
+.step-head:first-child{margin-top:0}
+.step-head h2{font-size:16px;margin:0}
+.step-head .hint{margin-left:auto;color:var(--muted);font-size:12.5px}
+.step-num{background:var(--gold);color:#4a3200;font-weight:900;width:24px;height:24px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:13px;flex:none}
+.bank-seg button{display:flex;flex-direction:column;align-items:center;gap:1px;line-height:1.25}
+.bank-seg button small{font-size:11.5px;font-weight:700;color:var(--muted)}
+.bank-seg button.active small{color:#8a6400}
+.subject-btn{width:100%;display:flex;align-items:center;gap:10px;text-align:left;background:#fff;border:1.5px solid var(--line);border-radius:14px;padding:13px 15px;cursor:pointer}
+.subject-btn .s-name{font-weight:800;font-size:16px;color:var(--navy)}
+.subject-btn .s-sub{display:block;color:var(--muted);font-size:13px;margin-top:2px}
+.subject-btn .s-chev{margin-left:auto;font-size:20px;color:var(--muted)}
+.chapter-row{flex-wrap:nowrap;overflow-x:auto;padding-bottom:6px;-webkit-overflow-scrolling:touch}
+.chapter-row .topic-chip{flex:none}
+.path-box{margin-top:14px;background:var(--navy2);border-radius:14px;padding:12px 15px;color:#cfe0f4}
+.path-box .p-label{font-size:11px;font-weight:800;letter-spacing:.09em;text-transform:uppercase;color:#8fb0d8;margin-bottom:5px}
+.path-line{font-size:15px;font-weight:700;color:#fff;line-height:1.55}
+.quick-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:13px}
+.quick-row .q-label{font-weight:800;color:var(--navy);margin-right:2px}
+.bank-tools summary{font-weight:800;color:var(--navy);cursor:pointer;padding:4px 0}
+.subject-sheet{position:fixed;left:0;right:0;bottom:0;z-index:80;background:#fff;border-radius:20px 20px 0 0;box-shadow:0 -12px 40px rgba(10,28,56,.3);padding:16px;max-height:76vh;overflow-y:auto}
+.sheet-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
+.sheet-head h3{margin:0;font-size:18px}
+.sheet-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.subject-tile{background:#f4f7fc;border:1.5px solid var(--line);border-radius:14px;padding:13px;text-align:left;cursor:pointer;display:flex;flex-direction:column;gap:3px}
+.subject-tile.active{background:var(--gold-soft);border-color:var(--gold)}
+.subject-tile .t-name{font-weight:800;color:var(--navy);font-size:15px}
+.subject-tile .t-count{color:var(--muted);font-size:13px;font-weight:700}
+.qrow .opts-2x2{display:grid;grid-template-columns:1fr 1fr;gap:6px 12px}
+.qrow .opt{border-radius:9px;padding:5px 8px;background:#f4f7fc}
+.qrow .opt.correct{background:#e2f5e6;color:#146c2e;font-weight:700}
+.qrow .body[dir="rtl"] .q{font-size:17px;line-height:2}
+.qrow .body[dir="rtl"] .meta{direction:ltr}
+@media (min-width:900px){.subject-sheet{left:50%;right:auto;transform:translateX(-50%);width:640px}}

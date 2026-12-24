@@ -298,6 +298,8 @@
   /* ---------- bank state ---------- */
 
   var bank = []; // array of question objects, as above
+  var bankVersion = 0; // har tabdeeli par barhta hai — app cache isi se taza rakhta hai
+  function bumpVersion() { bankVersion++; }
 
   /* ---------- Cloudflare bank (asal bank wahin hai) ---------- */
 
@@ -537,7 +539,15 @@
     });
   }
 
+  var cacheTimer = null;
   function saveLocalCache() {
+    // Lagatar saves (Review Keep waghera) ek hi cache write mein
+    // jayen — 16,828 sawalon ki copy har click par phone hang karti thi.
+    if (cacheTimer) clearTimeout(cacheTimer);
+    cacheTimer = setTimeout(writeLocalCacheNow, 1200);
+  }
+  function writeLocalCacheNow() {
+    cacheTimer = null;
     var record = {
       questions: bank.slice(),
       review: readReview(),
@@ -574,7 +584,7 @@
       if (cloud.dirty) return record;
       if (cloud.ready && bank.length > 10) return record;
       if (cached.length < bank.length) return record;
-      bank = cached;
+      bank = cached; bumpVersion();
       if (record.review && typeof record.review === 'object') {
         try { localStorage.setItem(REVIEW_STORAGE, JSON.stringify(record.review)); } catch (e) { /* blocked */ }
       }
@@ -664,7 +674,7 @@
         var key = dedupeKey(q);
         if (!seen[key]) { seen[key] = true; merged.push(q); }
       });
-      bank = merged.slice(0, CLOUD_CAP);
+      bank = merged.slice(0, CLOUD_CAP); bumpVersion();
       cloud.version = Number(json.version) || 0;
       cloud.knownCount = bank.length;
       saveLocalCache();
@@ -811,7 +821,7 @@
               // Doosri device par owner ne confirm karke bank
               // chhota/clear kiya hai (version aage hai) — wohi mano,
               // purani cache wapas na lao.
-              bank = validQuestions(json.questions);
+              bank = validQuestions(json.questions); bumpVersion(); bumpVersion();
               cloud.knownCount = bank.length;
               cloud.updatedAt = json.updatedAt || '';
               cloud.lastSyncAt = Date.now();
@@ -827,7 +837,7 @@
             }
             return skipImport ? false : importFromGithub();
           }
-          bank = validQuestions(json.questions);
+          bank = validQuestions(json.questions); bumpVersion();
           cloud.knownCount = bank.length;
           if (json.review && typeof json.review === 'object') {
             try { localStorage.setItem(REVIEW_STORAGE, JSON.stringify(json.review)); } catch (e) { /* blocked */ }
@@ -923,6 +933,7 @@
   }
 
   function save() {
+    bumpVersion();
     saveLocalCache();
     scheduleCloudPush();
   }
@@ -937,7 +948,7 @@
         var raw = localStorage.getItem(STORAGE_KEY);
         var parsed = raw ? JSON.parse(raw) : [];
         if (Array.isArray(parsed) && parsed.length) {
-          bank = validQuestions(parsed);
+          bank = validQuestions(parsed); bumpVersion();
           notifyUpdated();
         }
       } catch (e) { /* purana bank barqarar */ }
@@ -1172,6 +1183,7 @@
     cloudStatusText: cloudStatusText,
     get cloudState() { return cloud.state; },
     get all() { return bank.slice(); },
-    get count() { return bank.length; }
+    get count() { return bank.length; },
+    get version() { return bankVersion; }
   };
 })();

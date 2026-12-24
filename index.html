@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="light" />
 <title>One Studio Web — Money Quiz Studio</title>
-<link rel="stylesheet" href="css/style.css?v=mcqbank-20261224" />
+<link rel="stylesheet" href="css/style.css?v=hangfix-20261224" />
 </head>
 <body class="locked">
 <div class="lock-screen" id="lockScreen" role="dialog" aria-modal="true" aria-labelledby="lockTitle">
@@ -229,44 +229,68 @@
 
     <!-- ============ Question Bank ============ -->
     <section class="view" id="view-bank">
-      <div class="toolbar">
-        <div class="search"><input id="bankSearch" type="search" aria-label="Search questions" placeholder="Search questions…" autocomplete="off" /></div>
-        <div class="seg bank-filter" id="bankFilter" role="group" aria-label="Question status filter">
-          <button type="button" aria-pressed="true" data-filter="all" class="active">All</button>
-          <button type="button" aria-pressed="false" data-filter="verified">Verified</button>
-          <button type="button" aria-pressed="false" data-filter="draft">Draft</button>
-          <button type="button" aria-pressed="false" data-filter="flagged">Flagged</button>
+      <div class="bank-steps card">
+        <div class="step-head"><span class="step-num">1</span><h2>Class chunein</h2></div>
+        <div class="seg bank-seg" id="bankClassSeg" role="group" aria-label="Class"></div>
+        <div class="step-head"><span class="step-num">2</span><h2>Language</h2></div>
+        <div class="seg bank-seg" id="bankLangSeg" role="group" aria-label="Language"></div>
+        <div class="step-head"><span class="step-num">3</span><h2>Subject</h2></div>
+        <button type="button" class="subject-btn" id="bankSubjectBtn" aria-haspopup="dialog"></button>
+        <div class="step-head"><span class="step-num">4</span><h2>Chapter</h2><span class="hint">side par scroll karein</span></div>
+        <div class="bank-topics chapter-row" id="bankChapterChips" aria-label="Chapters"></div>
+        <div class="toolbar">
+          <div class="search"><input id="bankSearch" type="search" aria-label="Search questions" placeholder="Search questions…" autocomplete="off" /></div>
+          <div class="seg bank-filter" id="bankFilter" role="group" aria-label="Question status filter">
+            <button type="button" aria-pressed="true" data-filter="all" class="active">All</button>
+            <button type="button" aria-pressed="false" data-filter="verified">Verified</button>
+            <button type="button" aria-pressed="false" data-filter="draft">Draft</button>
+            <button type="button" aria-pressed="false" data-filter="flagged">Flagged</button>
+          </div>
         </div>
-      </div>
-      <div class="bank-topics" id="bankTopicChips" aria-label="Bank topics"></div>
-      <div class="toolbar filter-row">
-        <label class="label inline" for="bankClass">Class</label>
-        <select id="bankClass"><option value="">All</option><option>9</option><option>10</option><option>11</option><option>12</option></select>
-        <label class="label inline" for="bankSubject">Subject</label>
-        <select id="bankSubject"><option value="">All subjects</option></select>
-        <label class="label inline" for="bankChapter">Chapter</label>
-        <select id="bankChapter"><option value="">All chapters</option></select>
-      </div>
-      <div class="toolbar">
-        <span class="label inline">CSV import:</span>
-        <div class="seg" role="group" aria-label="CSV import mode">
-          <button type="button" data-import-mode="merge" class="active" aria-pressed="true">Merge (default)</button>
-          <button type="button" data-import-mode="replace" aria-pressed="false">Replace bank</button>
+        <div class="toolbar">
+          <div class="seg bank-filter" id="bankSourceSeg" role="group" aria-label="Source filter">
+            <button type="button" aria-pressed="true" data-source="" class="active">Sab source</button>
+            <button type="button" aria-pressed="false" data-source="Exercise">Exercise</button>
+            <button type="button" aria-pressed="false" data-source="Additional">Additional</button>
+            <button type="button" aria-pressed="false" data-source="Past Paper">Past Paper</button>
+          </div>
+          <label class="check-line"><input type="checkbox" id="bankUnusedFirst" /> Unused pehle</label>
         </div>
-        <button type="button" class="btn" id="resetUsedBtn">Reset used marks</button>
-      </div>
-      <div class="toolbar">
-        <label class="btn" for="csvFile">⬆&nbsp; Import CSV</label>
-        <input type="file" id="csvFile" accept=".csv,text/csv" hidden />
-        <button type="button" class="btn" id="exportBankBtn">⬇&nbsp; Export</button>
-        <button type="button" class="btn" id="addQuestionBtn">+&nbsp; Add Question</button>
-        <button type="button" class="btn" id="loadSampleBtn">Load sample set (10)</button>
-        <button type="button" class="btn danger" id="clearBankBtn">Clear bank</button>
-        <button type="button" class="btn" id="bankCloudRefreshBtn">☁ Cloudflare se refresh</button>
+        <div class="path-box" aria-live="polite">
+          <div class="p-label">Aap ki selection</div>
+          <div class="path-line" id="bankPath">—</div>
+        </div>
+        <div class="quick-row">
+          <span class="q-label">Quick select (unused pehle)</span>
+          <button type="button" class="btn small" data-quick-select="10">10</button>
+          <button type="button" class="btn small" data-quick-select="20">20</button>
+          <button type="button" class="btn small" data-quick-select="100">100</button>
+          <button type="button" class="btn small" id="clearSelectionBtn2">Clear</button>
+        </div>
       </div>
       <p class="muted" id="bankSummary">0 questions in the bank.</p>
       <p class="muted" id="bankCloudStatus" aria-live="polite"></p>
-      <p class="hint">CSV header: certificate,domain,objective,question,option_a,option_b,option_c,option_d,correct,explanation,source,formulanames,formulanamesur,notes,classLevel,subject,chapter</p>
+      <details class="card bank-tools">
+        <summary>Bank tools — import / export / add / sample / clear</summary>
+        <div class="toolbar">
+          <span class="label inline">CSV import:</span>
+          <div class="seg" role="group" aria-label="CSV import mode">
+            <button type="button" data-import-mode="merge" class="active" aria-pressed="true">Merge (default)</button>
+            <button type="button" data-import-mode="replace" aria-pressed="false">Replace bank</button>
+          </div>
+          <button type="button" class="btn" id="resetUsedBtn">Reset used marks</button>
+        </div>
+        <div class="toolbar">
+          <label class="btn" for="csvFile">⬆&nbsp; Import CSV</label>
+          <input type="file" id="csvFile" accept=".csv,text/csv" hidden />
+          <button type="button" class="btn" id="exportBankBtn">⬇&nbsp; Export</button>
+          <button type="button" class="btn" id="addQuestionBtn">+&nbsp; Add Question</button>
+          <button type="button" class="btn" id="loadSampleBtn">Load sample set (10)</button>
+          <button type="button" class="btn danger" id="clearBankBtn">Clear bank</button>
+          <button type="button" class="btn" id="bankCloudRefreshBtn">☁ Cloudflare se refresh</button>
+        </div>
+        <p class="hint">CSV header: certificate,domain,objective,question,option_a,option_b,option_c,option_d,correct,explanation,source,formulanames,formulanamesur,notes,classLevel,subject,chapter</p>
+      </details>
 
       <div class="card" id="addQuestionCard" hidden>
         <h2 id="addQuestionTitle">Add question</h2>
@@ -573,12 +597,17 @@
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="js/narration.js?v=mcqbank-20261224"></script>
-<script src="js/gemini.js?v=mcqbank-20261224"></script>
-<script src="js/bank.js?v=bankcache-20261224"></script>
-<script src="js/finance.js?v=mcqbank-20261224"></script>
-<script src="js/render.js?v=mcqbank-20261224"></script>
-<script src="js/app.js?v=bankcache-20261224"></script>
-<script src="js/lock.js?v=mcqbank-20261224"></script>
+  <div class="subject-sheet" id="subjectSheet" hidden role="dialog" aria-modal="true" aria-label="Subject chunein">
+    <div class="sheet-head"><h3>Subject chunein</h3>
+      <button type="button" class="btn small" id="subjectSheetClose">Band karein ✕</button></div>
+    <div class="sheet-grid" id="subjectSheetGrid"></div>
+  </div>
+<script src="js/narration.js?v=hangfix-20261224"></script>
+<script src="js/gemini.js?v=hangfix-20261224"></script>
+<script src="js/bank.js?v=hangfix-20261224"></script>
+<script src="js/finance.js?v=hangfix-20261224"></script>
+<script src="js/render.js?v=hangfix-20261224"></script>
+<script src="js/app.js?v=hangfix-20261224"></script>
+<script src="js/lock.js?v=hangfix-20261224"></script>
 </body>
 </html>
