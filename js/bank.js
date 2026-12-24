@@ -701,22 +701,22 @@
   // Dashboard par bhi likhi aati hai.
   var githubImportPromise = null;
   var githubImportRetries = 0;
-  function waitForImportedBank(triesLeft) {
+  function waitForImportedBank(triesLeft, targetCount) {
     return syncFromCloud(true, true).then(function () {
-      if (bank.length > 10) { githubImportRetries = 0; return true; }
+      if (bank.length > 10 && (!targetCount || bank.length >= targetCount)) { githubImportRetries = 0; return true; }
       if (triesLeft <= 1) {
         setCloudState('error', 'MCQs import ho gaye hain lekin Cloudflare se show honay mein der ho rahi hai — thodi der baad Bank screen par ☁ refresh dabayen.');
         return false;
       }
       setCloudState('loading', 'MCQs import ho gaye — Cloudflare se bank show ho raha hai, thoda intezar karein…');
       return new Promise(function (resolve) { setTimeout(resolve, 4000); })
-        .then(function () { return waitForImportedBank(triesLeft - 1); });
+        .then(function () { return waitForImportedBank(triesLeft - 1, targetCount); });
     });
   }
   function importFromGithub() {
     if (githubImportPromise) return githubImportPromise;
     setCloudState('loading', 'GitHub se MCQs import ho rahe hain…');
-    githubImportPromise = fetch('bank-import.enc?v=github-import2-20261224', { cache: 'no-store' })
+    githubImportPromise = fetch('bank-import.enc?v=chem9-66-20261224', { cache: 'no-store' })
       .then(function (resp) {
         if (!resp.ok) throw new Error('GitHub import file HTTP ' + resp.status);
         return resp.arrayBuffer();
@@ -739,14 +739,14 @@
       .then(function (json) {
         // imported ho ya pehle se import shuda (skipped) — dono
         // haalaton mein asal bank show honay tak intezar karo.
-        if (json.imported || json.skipped) return waitForImportedBank(12);
+        if (json.imported || json.skipped) return waitForImportedBank(12, Number(json.count) || 0);
         return false;
       })
       .catch(function (err) {
         githubImportRetries++;
-        if (githubImportRetries <= 3 && bank.length <= 10) {
+        if (githubImportRetries <= 3) {
           setCloudState('error', 'MCQs import nahi hue: ' + err.message + ' — 15 second baad khud dobara koshish hogi.');
-          setTimeout(function () { if (bank.length <= 10) syncFromCloud(false, true); }, 15000);
+          setTimeout(function () { syncFromCloud(false, true); }, 15000);
         } else {
           setCloudState('error', 'MCQs import nahi hue: ' + err.message + ' — Bank screen par ☁ refresh dabayen.');
         }
@@ -839,6 +839,12 @@
           }
           bank = validQuestions(json.questions); bumpVersion();
           cloud.knownCount = bank.length;
+          if (!skipImport && json.importTag !== 'chem9-66-20261224') {
+            // GitHub par naye sawal (Chem 9 ke 66 MCQ) — Worker sirf
+            // naye merge karega, purana bank overwrite nahi hoga.
+            saveLocalCache();
+            return importFromGithub();
+          }
           if (json.review && typeof json.review === 'object') {
             try { localStorage.setItem(REVIEW_STORAGE, JSON.stringify(json.review)); } catch (e) { /* blocked */ }
           }
