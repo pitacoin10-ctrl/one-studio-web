@@ -385,3 +385,20 @@ input.tick:focus-visible,.check-line input[type=checkbox]:focus-visible{outline:
 .sticky-make{bottom:12px;background:#fff;border:1px solid var(--line);border-radius:16px;
   padding:10px;box-shadow:0 14px 40px rgba(10,28,56,.22);z-index:6}
 @media (max-width:860px){.sticky-make{bottom:calc(92px + env(safe-area-inset-bottom))}}
+
+/* Owner password lock (2026-12-24): app khulte hi lock screen,
+   sahi OWNER_PASSWORD (Cloudflare par check) ke baghair app nahi khulti. */
+body.locked .app,body.locked .bottom-nav,body.locked .more-sheet,body.locked .sheet-backdrop{display:none!important}
+.lock-screen{position:fixed;inset:0;z-index:999;display:none;place-items:center;padding:20px;
+  background:linear-gradient(160deg,var(--navy),var(--navy2))}
+body.locked .lock-screen{display:grid}
+.lock-card{width:min(380px,100%);background:#fff;border-radius:20px;padding:30px 26px 24px;
+  box-shadow:0 24px 60px rgba(0,0,0,.45);text-align:center}
+.lock-coin{margin:0 auto 12px;width:56px;height:56px;font-size:26px}
+.lock-card h1{margin:0;font-size:24px;letter-spacing:1px;color:var(--navy)}
+.lock-sub{margin:4px 0 20px;color:var(--muted);font-size:13px;letter-spacing:1.2px;text-transform:uppercase}
+.lock-card form{text-align:left}
+.lock-card input{width:100%;box-sizing:border-box}
+.lock-btn{width:100%;margin-top:14px;min-height:48px;font-size:16px}
+.lock-error{min-height:20px;margin-top:10px;color:#b3261e;font-weight:700;font-size:13.5px;text-align:center}
+.lock-hint{margin-top:6px}

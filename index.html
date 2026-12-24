@@ -5,9 +5,23 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="light" />
 <title>One Studio Web — Money Quiz Studio</title>
-<link rel="stylesheet" href="css/style.css?v=design-studio-20261224" />
+<link rel="stylesheet" href="css/style.css?v=owner-lock-20261224" />
 </head>
-<body>
+<body class="locked">
+<div class="lock-screen" id="lockScreen" role="dialog" aria-modal="true" aria-labelledby="lockTitle">
+  <div class="lock-card">
+    <div class="coin lock-coin">$</div>
+    <h1 id="lockTitle">MONEY QUIZ</h1>
+    <p class="lock-sub">One Studio Web — owner only</p>
+    <form id="lockForm">
+      <label class="label" for="lockPassword">Owner password</label>
+      <input id="lockPassword" type="password" autocomplete="current-password" placeholder="Owner password likhein" />
+      <button type="submit" class="btn gold lock-btn" id="lockUnlockBtn">Unlock</button>
+      <div class="lock-error" id="lockError" aria-live="polite"></div>
+    </form>
+    <p class="hint lock-hint">Wohi password jo Cloudflare par OWNER_PASSWORD hai. Password Cloudflare par check hota hai.</p>
+  </div>
+</div>
 <div class="app">
   <aside class="sidebar">
     <div class="brand"><div class="coin">$</div><div><b>MONEY QUIZ</b><span>One Studio Web</span></div></div>
@@ -32,6 +46,7 @@
       <div><h1 id="pageTitle">Dashboard</h1><div class="sub" id="pageSub">Money Quiz — Real Estate &amp; Insurance practice questions</div></div>
       <div class="spacer"></div>
       <span class="pill-badge gold" id="voiceBadge">Voice: batch 5 = 1 request</span>
+      <button type="button" class="btn small" id="lockBtn">🔒 Lock</button>
     </div>
 
     <!-- ============ Dashboard ============ -->
@@ -452,5 +467,6 @@
 <script src="js/finance.js"></script>
 <script src="js/render.js?v=design-studio-20261224"></script>
 <script src="js/app.js?v=bank-cloudflare-20261224"></script>
+<script src="js/lock.js?v=owner-lock-20261224"></script>
 </body>
 </html>
