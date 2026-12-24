@@ -35,6 +35,170 @@
     return (n === 3 || n === 5 || n === 10) ? n : 5;
   }
 
+  /* ---------- Gemini key boxes: Urdu / English / topics ----------
+     Owner order 2026-12-24: separate key per language and per topic.
+     Keys typed here are saved on the Cloudflare Worker (encrypted,
+     behind the voice password) and can be deleted from here too.
+     Only custom topic NAMES are kept in this browser, never keys. */
+  var KEY_TOPICS_STORAGE = 'one-studio-web-key-topics';
+  var BUILTIN_KEY_BOXES = [
+    { group: 'English', slot: 'english', name: 'English — general' },
+    { group: 'English', slot: 'real-estate', name: 'Real Estate' },
+    { group: 'English', slot: 'insurance', name: 'Insurance' },
+    { group: 'English', slot: 'personal-finance', name: 'Personal Finance' },
+    { group: 'Urdu', slot: 'urdu', name: 'Urdu — general' }
+  ];
+  var keyBoxStatus = {}; // slot -> {hint} when saved on Cloudflare
+
+  function loadCustomKeyTopics() {
+    try {
+      var list = JSON.parse(localStorage.getItem(KEY_TOPICS_STORAGE) || '[]');
+      return Array.isArray(list) ? list.filter(function (t) {
+        return t && t.name && t.slot;
+      }) : [];
+    } catch (e) { return []; }
+  }
+  function saveCustomKeyTopics(list) {
+    try { localStorage.setItem(KEY_TOPICS_STORAGE, JSON.stringify(list)); }
+    catch (e) { /* blocked */ }
+  }
+
+  function keyBoxesResult(text) {
+    var out = $('keyBoxesResult');
+    if (out) out.textContent = text || '';
+  }
+
+  function renderKeyBoxes() {
+    var wrap = $('keyBoxes');
+    if (!wrap) return;
+    wrap.innerHTML = '';
+    var custom = loadCustomKeyTopics();
+    var boxes = BUILTIN_KEY_BOXES.concat(custom.map(function (t) {
+      return { group: 'My topics', slot: t.slot, name: t.name, custom: true };
+    }));
+    var lastGroup = '';
+    boxes.forEach(function (box) {
+      if (box.group !== lastGroup) {
+        lastGroup = box.group;
+        var label = document.createElement('div');
+        label.className = 'key-group-label';
+        label.textContent = box.group;
+        wrap.appendChild(label);
+      }
+      var saved = keyBoxStatus[box.slot];
+      var card = document.createElement('div');
+      card.className = 'key-box';
+      var head = document.createElement('div');
+      head.className = 'key-box-head';
+      var name = document.createElement('span');
+      name.className = 'key-box-name';
+      name.textContent = box.name;
+      var status = document.createElement('span');
+      status.className = 'key-box-status' + (saved ? ' saved' : '');
+      status.textContent = !Gemini.getPassword()
+        ? 'Write voice password first'
+        : (saved ? 'Saved on Cloudflare ••••' + saved.hint : 'Not saved');
+      head.appendChild(name);
+      head.appendChild(status);
+      var row = document.createElement('div');
+      row.className = 'key-box-row';
+      var input = document.createElement('input');
+      input.className = 'title-input';
+      input.type = 'password';
+      input.autocomplete = 'off';
+      input.placeholder = saved ? 'Paste new key to replace' : 'Paste Gemini key';
+      input.setAttribute('aria-label', box.name + ' Gemini key');
+      var saveBtn = document.createElement('button');
+      saveBtn.type = 'button';
+      saveBtn.className = 'btn-ghost';
+      saveBtn.textContent = 'Save';
+      saveBtn.addEventListener('click', function () {
+        var key = input.value.trim();
+        if (!Gemini.getPassword()) {
+          keyBoxesResult('Pehle oopar Voice password likhen, phir key Save karen.');
+          return;
+        }
+        if (!key) { keyBoxesResult(box.name + ': pehle key paste karen.'); return; }
+        saveBtn.disabled = true;
+        keyBoxesResult(box.name + ' key Cloudflare par save ho rahi hai…');
+        Gemini.saveKey(box.slot, key).then(function (r) {
+          input.value = '';
+          keyBoxStatus[box.slot] = { hint: r.hint || key.slice(-4) };
+          keyBoxesResult(box.name + ' key save ho gayi (••••' +
+            keyBoxStatus[box.slot].hint + '). Ab is topic ki video isi key se banegi.');
+          renderKeyBoxes();
+        }).catch(function (err) {
+          keyBoxesResult(box.name + ' key save nahi hui: ' + err.message);
+        }).then(function () { saveBtn.disabled = false; });
+      });
+      var delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'btn-ghost btn-danger';
+      delBtn.textContent = 'Delete';
+      delBtn.addEventListener('click', function () {
+        if (!Gemini.getPassword()) {
+          keyBoxesResult('Pehle oopar Voice password likhen, phir Delete karen.');
+          return;
+        }
+        if (!window.confirm(box.name + ' ki key Cloudflare se delete kar dein?')) return;
+        delBtn.disabled = true;
+        Gemini.deleteKey(box.slot).then(function () {
+          delete keyBoxStatus[box.slot];
+          input.value = '';
+          if (box.custom) {
+            saveCustomKeyTopics(loadCustomKeyTopics().filter(function (t) {
+              return t.slot !== box.slot;
+            }));
+          }
+          keyBoxesResult(box.name + ' key delete ho gayi.');
+          renderKeyBoxes();
+        }).catch(function (err) {
+          keyBoxesResult(box.name + ' key delete nahi hui: ' + err.message);
+        }).then(function () { delBtn.disabled = false; });
+      });
+      row.appendChild(input);
+      row.appendChild(saveBtn);
+      row.appendChild(delBtn);
+      card.appendChild(head);
+      card.appendChild(row);
+      wrap.appendChild(card);
+    });
+  }
+
+  function refreshKeyBoxes() {
+    renderKeyBoxes();
+    if (!Gemini.getPassword()) return;
+    Gemini.listKeys().then(function (r) {
+      keyBoxStatus = {};
+      var custom = loadCustomKeyTopics();
+      var known = {};
+      BUILTIN_KEY_BOXES.concat(custom).forEach(function (b) { known[b.slot] = true; });
+      (r.slots || []).forEach(function (s) {
+        keyBoxStatus[s.slot] = { hint: s.hint || '' };
+        // A topic key saved from another device gets its box back here.
+        if (!known[s.slot]) {
+          custom.push({ name: s.slot.replace(/-/g, ' '), slot: s.slot });
+          known[s.slot] = true;
+        }
+      });
+      saveCustomKeyTopics(custom);
+      renderKeyBoxes();
+    }).catch(function (err) {
+      keyBoxesResult('Saved keys check nahi huin: ' + err.message);
+    });
+  }
+
+  // Which key box a video uses: topic box, else language box.
+  function voiceSlotFor(topic, questions) {
+    var text = (questions || []).map(function (q) {
+      return (q && (q.question || q.q)) || '';
+    }).join(' ');
+    var langSlot = /[\u0600-\u06FF]/.test(text) ? 'urdu' : 'english';
+    var topicSlot = topic && topic !== 'All topics'
+      ? Gemini.slugifySlot(topic) : '';
+    return { slot: topicSlot || langSlot, fallbackSlot: langSlot };
+  }
+
   function loadUI() {
     try {
       var saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
@@ -282,7 +446,8 @@
         });
         requestCount++;
         return Gemini.synthesizeBatchSegments(
-          group.segments.map(function (seg) { return seg.text; }), audioCtx)
+          group.segments.map(function (seg) { return seg.text; }), audioCtx,
+          voiceSlotFor(topic, questions))
           .then(function (clips) {
             clips.forEach(function (clip, i) {
               var seg = group.segments[i];
@@ -493,9 +658,12 @@
         var qText = Fin.questionSpeech(item, lang, ii);
         var aText = Fin.answerSpeech(item, lang);
         if (onStep) onStep(ii, items.length, 'Making voice for number ' + (ii + 1) + ' of ' + items.length + '…');
-        return Gemini.synthesize(qText).then(function (blob) { return Gemini.decodeWav(blob, audioCtx); })
+        var finSlot = lang === 'ur'
+          ? { slot: 'urdu', fallbackSlot: 'urdu' }
+          : { slot: 'personal-finance', fallbackSlot: 'english' };
+        return Gemini.synthesize(qText, finSlot).then(function (blob) { return Gemini.decodeWav(blob, audioCtx); })
           .then(function (buf) {
-            return Gemini.synthesize(aText).then(function (blob2) { return Gemini.decodeWav(blob2, audioCtx); })
+            return Gemini.synthesize(aText, finSlot).then(function (blob2) { return Gemini.decodeWav(blob2, audioCtx); })
               .then(function (buf2) { results.push({ question: buf, answer: buf2 }); })
               .catch(function () { results.push({ question: buf, answer: null }); });
           })
@@ -765,6 +933,22 @@
     fillSelects();
     $('voicePassword').value = Gemini.getPassword();
     $('voicePassword').addEventListener('input', function () { Gemini.setPassword($('voicePassword').value.trim()); });
+    $('voicePassword').addEventListener('change', refreshKeyBoxes);
+    refreshKeyBoxes();
+    $('addTopicKeyBtn').addEventListener('click', function () {
+      var name = $('newTopicKeyName').value.trim();
+      var slot = Gemini.slugifySlot(name);
+      if (!name || !slot) { keyBoxesResult('Topic ka naam likhen.'); return; }
+      var exists = BUILTIN_KEY_BOXES.concat(loadCustomKeyTopics())
+        .some(function (b) { return b.slot === slot; });
+      if (exists) { keyBoxesResult(name + ' ka box pehle se hai.'); return; }
+      var custom = loadCustomKeyTopics();
+      custom.push({ name: name, slot: slot });
+      saveCustomKeyTopics(custom);
+      $('newTopicKeyName').value = '';
+      keyBoxesResult(name + ' ka key box ban gaya — ab us mein key paste karke Save karen.');
+      renderKeyBoxes();
+    });
     $('geminiKey').value = Gemini.getKey();
     $('geminiKey').addEventListener('input', function () { Gemini.setKey($('geminiKey').value.trim()); });
     $('voiceSelect').addEventListener('change', function () { Gemini.setVoice($('voiceSelect').value); });

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="light dark" />
 <title>One Studio Web — New Video</title>
-<link rel="stylesheet" href="css/style.css" />
+<link rel="stylesheet" href="css/style.css?v=keyboxes-20261224" />
 </head>
 <body>
 <header class="topbar">
@@ -213,6 +213,20 @@
     <p class="hint">The Gemini key is hidden on your Cloudflare voice server — it never
       comes to this page. Type your voice password once; it is saved in this browser
       only and used to log in to the voice server.</p>
+    <h3 class="keys-heading">Gemini keys — Urdu, English &amp; topics (separate)</h3>
+    <p class="hint">Type each language/topic's own Gemini key in its box and press
+      <strong>Save</strong> — the key is saved on Cloudflare (nobody can see it
+      without your voice password) and is not kept in this page/browser.
+      When a video is made, the topic key is used first, then the language
+      (English/Urdu) key, then the default key. <strong>Delete</strong> removes
+      the key from Cloudflare too.</p>
+    <div id="keyBoxes"></div>
+    <div class="key-add-row">
+      <input class="title-input" id="newTopicKeyName" type="text" autocomplete="off"
+             placeholder="New topic name — e.g. Chemistry, Citizenship" />
+      <button type="button" class="btn-ghost" id="addTopicKeyBtn">Add topic key box</button>
+    </div>
+    <div class="voice-check-result" id="keyBoxesResult" aria-live="polite"></div>
     <label class="field-label" for="geminiKey">Gemini TTS key (backup only)</label>
     <input class="title-input" id="geminiKey" type="password" autocomplete="off"
            placeholder="Optional backup — leave empty when using the password" />
@@ -238,10 +252,10 @@
 <footer class="foot">One Studio Web v1 · static site, no server · English UI (Urdu quiz labels kept where the bank has them)</footer>
 
 <script src="js/narration.js"></script>
-<script src="js/gemini.js?v=batch5-20261223"></script>
+<script src="js/gemini.js?v=keyboxes-20261224"></script>
 <script src="js/bank.js"></script>
 <script src="js/finance.js"></script>
 <script src="js/render.js?v=thinktime-20261224"></script>
-<script src="js/app.js?v=thinktime-20261224"></script>
+<script src="js/app.js?v=keyboxes-20261224"></script>
 </body>
 </html>

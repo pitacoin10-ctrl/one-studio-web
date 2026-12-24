@@ -66,11 +66,61 @@
     });
   }
 
-  function synthesizeViaWorkerOnce(text, model, voice, token) {
+  /* Separate Gemini keys per language/topic (owner order 2026-12-24):
+     keys are typed in Settings boxes and saved on the Cloudflare
+     Worker (encrypted), never kept in this browser. Each voice call
+     names its key box (slot): topic box first, then the language box
+     (english/urdu), then the Worker's default secret key. */
+  function slugifySlot(name) {
+    return String(name || '').trim().toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+  }
+
+  function workerCall(path, options) {
+    options = options || {};
+    function attempt(token) {
+      var headers = { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token };
+      return fetch(WORKER_URL + path, {
+        method: options.method || 'GET',
+        headers: headers,
+        body: options.body ? JSON.stringify(options.body) : undefined
+      }).then(function (resp) {
+        return resp.json().catch(function () { return {}; }).then(function (json) {
+          if (!resp.ok) {
+            var err = new Error(json.error || ('Voice server HTTP ' + resp.status));
+            err.status = resp.status;
+            throw err;
+          }
+          return json;
+        });
+      });
+    }
+    return workerLogin().then(function (token) {
+      return attempt(token).catch(function (err) {
+        if (err.status !== 401) throw err;
+        try { localStorage.removeItem(TOKEN_STORAGE); } catch (e) { /* blocked */ }
+        return workerLogin().then(attempt);
+      });
+    });
+  }
+
+  // -> { slots: [{slot, hint, updatedAt}], defaultKey: bool }
+  function listKeys() { return workerCall('/keys'); }
+  function saveKey(slot, key) {
+    return workerCall('/keys', { method: 'POST', body: { slot: slot, key: key } });
+  }
+  function deleteKey(slot) {
+    return workerCall('/keys?slot=' + encodeURIComponent(slot), { method: 'DELETE' });
+  }
+
+  function synthesizeViaWorkerOnce(text, model, voice, token, slot, fallbackSlot) {
     return fetch(WORKER_URL + '/tts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
-      body: JSON.stringify({ text: text, model: model, voice: voice })
+      body: JSON.stringify({
+        text: text, model: model, voice: voice,
+        slot: slot || '', fallbackSlot: fallbackSlot || ''
+      })
     }).then(function (resp) {
       if (resp.ok) return resp.blob();
       return resp.json().catch(function () { return {}; }).then(function (json) {
@@ -81,16 +131,17 @@
     });
   }
 
-  function synthesizeViaWorker(text, model, voice) {
+  function synthesizeViaWorker(text, model, voice, slot, fallbackSlot) {
     return workerLogin().then(function (token) {
-      return synthesizeViaWorkerOnce(text, model, voice, token).catch(function (err) {
-        if (err.status !== 401) throw err;
-        // Token expired — clear it, log in again, retry once.
-        try { localStorage.removeItem(TOKEN_STORAGE); } catch (e) { /* blocked */ }
-        return workerLogin().then(function (fresh) {
-          return synthesizeViaWorkerOnce(text, model, voice, fresh);
+      return synthesizeViaWorkerOnce(text, model, voice, token, slot, fallbackSlot)
+        .catch(function (err) {
+          if (err.status !== 401) throw err;
+          // Token expired — clear it, log in again, retry once.
+          try { localStorage.removeItem(TOKEN_STORAGE); } catch (e) { /* blocked */ }
+          return workerLogin().then(function (fresh) {
+            return synthesizeViaWorkerOnce(text, model, voice, fresh, slot, fallbackSlot);
+          });
         });
-      });
     });
   }
   function getModel() {
@@ -179,7 +230,7 @@
       if (attempt >= models.length) return Promise.reject(new Error('All Gemini TTS models failed.'));
       var model = models[attempt++];
       var call = useWorker
-        ? synthesizeViaWorker(text, model, voice)
+        ? synthesizeViaWorker(text, model, voice, opts.slot, opts.fallbackSlot)
         : synthesizeOnce(text, model, voice, apiKey);
       return call.catch(function (err) {
         if (attempt < models.length) return next();
@@ -199,11 +250,14 @@
      in one long text collapsed in volume after the first segment, so
      batch voice always uses 3.8 and never falls back to another model
      (a fallback would spend a second request). */
-  function synthesizeBatchViaWorkerOnce(segments, voice, token) {
+  function synthesizeBatchViaWorkerOnce(segments, voice, token, slot, fallbackSlot) {
     return fetch(WORKER_URL + '/tts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
-      body: JSON.stringify({ segments: segments, model: BATCH_MODEL, voice: voice })
+      body: JSON.stringify({
+        segments: segments, model: BATCH_MODEL, voice: voice,
+        slot: slot || '', fallbackSlot: fallbackSlot || ''
+      })
     }).then(function (resp) {
       if (resp.ok) return resp.blob();
       return resp.json().catch(function () { return {}; }).then(function (json) {
@@ -214,15 +268,16 @@
     });
   }
 
-  function synthesizeBatchViaWorker(segments, voice) {
+  function synthesizeBatchViaWorker(segments, voice, slot, fallbackSlot) {
     return workerLogin().then(function (token) {
-      return synthesizeBatchViaWorkerOnce(segments, voice, token).catch(function (err) {
-        if (err.status !== 401) throw err;
-        try { localStorage.removeItem(TOKEN_STORAGE); } catch (e) { /* blocked */ }
-        return workerLogin().then(function (fresh) {
-          return synthesizeBatchViaWorkerOnce(segments, voice, fresh);
+      return synthesizeBatchViaWorkerOnce(segments, voice, token, slot, fallbackSlot)
+        .catch(function (err) {
+          if (err.status !== 401) throw err;
+          try { localStorage.removeItem(TOKEN_STORAGE); } catch (e) { /* blocked */ }
+          return workerLogin().then(function (fresh) {
+            return synthesizeBatchViaWorkerOnce(segments, voice, fresh, slot, fallbackSlot);
+          });
         });
-      });
     });
   }
 
@@ -321,7 +376,7 @@
     }
     var voice = opts.voice || getVoice();
     return useWorker
-      ? synthesizeBatchViaWorker(clean, voice)
+      ? synthesizeBatchViaWorker(clean, voice, opts.slot, opts.fallbackSlot)
       : synthesizeBatchDirect(clean, voice, apiKey);
   }
 
@@ -483,6 +538,10 @@
     splitBatchBuffer: splitBatchBuffer,
     synthesizeBatchSegments: synthesizeBatchSegments,
     decodeWav: decodeWav,
-    testKey: testKey
+    testKey: testKey,
+    slugifySlot: slugifySlot,
+    listKeys: listKeys,
+    saveKey: saveKey,
+    deleteKey: deleteKey
   };
 })();
