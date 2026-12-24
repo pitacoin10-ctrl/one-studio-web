@@ -199,7 +199,17 @@
     var distinct = opts.filter(function (o, i) { return opts.indexOf(o) === i; }).length === 4;
     // Guard (narration) maslay verified nahi girate — woh Review
     // Queue mein dikhte hain; structure/source/explanation girate hain.
-    return (distinct && q.source && q.explanation && localIssues(q, false).length === 0)
+    // Examly bank ke MCQ (owner order 2026-12-24, tamam classes
+    // class/chapter wise): un mein explanation hoti hi nahi, is liye
+    // sirf explanation ki kami unhein draft nahi karti — source +
+    // saaf structure par auto-pick ke qabil hain. ALP smart=no walay
+    // notes mein flag ke saath aate hain, woh oopar flagged ho jate
+    // hain aur auto video mein kabhi nahi aate.
+    var examly = /^examly-/.test(String(q.certificate || ''));
+    var issues = localIssues(q, false).filter(function (issue) {
+      return !(examly && issue === 'Explanation missing hai.');
+    });
+    return (distinct && q.source && (q.explanation || examly) && issues.length === 0)
       ? 'verified' : 'draft';
   }
   function setQuestionStatus(q, status) {

@@ -32,7 +32,7 @@
 
   // Cloudflare Worker bank cap (worker side). The bank itself is not
   // truncated here; over-cap is surfaced in the status text instead.
-  var CLOUD_CAP = 5000;
+  var CLOUD_CAP = 30000;
 
   /* ---------- CSV parsing (quoted fields, embedded commas/newlines) ---------- */
 
