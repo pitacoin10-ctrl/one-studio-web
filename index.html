@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="light" />
 <title>One Studio Web — Money Quiz Studio</title>
-<link rel="stylesheet" href="css/style.css?v=selpopfix-20261224" />
+<link rel="stylesheet" href="css/style.css?v=unselectall-20261224" />
 </head>
 <body class="locked">
 <div class="lock-screen" id="lockScreen" role="dialog" aria-modal="true" aria-labelledby="lockTitle">
@@ -280,7 +280,7 @@
           <button type="button" class="btn small" data-quick-select="10">10</button>
           <button type="button" class="btn small" data-quick-select="20">20</button>
           <button type="button" class="btn small" data-quick-select="100">100</button>
-          <button type="button" class="btn small" id="clearSelectionBtn2">Clear</button>
+          <button type="button" class="btn small" id="clearSelectionBtn2">✕ Unselect all</button>
         </div>
       </div>
       <p class="muted" id="bankSummary">0 questions in the bank.</p>
@@ -343,12 +343,13 @@
       <div class="select-tools">
         <label class="check-line"><input type="checkbox" id="selectAllShown" /> Select all shown</label>
         <span class="muted" id="selectedCount">0 selected</span>
-        <button type="button" class="btn small" id="clearSelectionBtn">Clear selection</button>
+        <button type="button" class="btn small" id="clearSelectionBtn">✕ Unselect all</button>
       </div>
       <div class="selection-bar" id="bankSelectionBar" hidden>
         <b id="selectionBarText">0 selected</b>
         <button type="button" class="btn primary small" id="useSelectedBtn" aria-label="Use selected in video">▶ Use in video</button>
         <button type="button" class="btn small" id="exportSelectedBtn" aria-label="Export selected">Export</button>
+        <button type="button" class="btn small" id="unselectAllBtn" aria-label="Unselect all questions">✕ Unselect all</button>
       </div>
       <div class="card"><div id="bankRows"></div><div class="bank-list" id="bankList" hidden></div><div class="make-row pager-row"><button type="button" class="btn" id="bankShowMoreBtn" hidden>Show more</button></div></div>
     </section>
@@ -622,7 +623,7 @@
 <script src="js/bank.js?v=hangfix-20261224"></script>
 <script src="js/finance.js?v=hangfix-20261224"></script>
 <script src="js/render.js?v=urdu-right-20261224"></script>
-<script src="js/app.js?v=selpopfix-20261224"></script>
+<script src="js/app.js?v=unselectall-20261224"></script>
 <script src="js/lock.js?v=hangfix-20261224"></script>
 </body>
 </html>

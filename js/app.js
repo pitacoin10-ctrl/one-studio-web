@@ -1554,9 +1554,14 @@
     /* bottom-fixed pop ke liye neeche jagah (aakhri sawal peeche na chhupe) */
     document.body.classList.toggle('has-selection', selected > 0);
     if ($('selectionBarText')) {
-      /* compact pop: "6 selected · 2 req" (Gemini requests) */
-      $('selectionBarText').textContent = selected + ' selected · ' +
+      /* compact pop: "6 selected · 2 req" (Gemini requests); mobile par
+         Unselect all button ke saath ek line rakhne ke liye chhota label */
+      var small = window.innerWidth <= 480;
+      $('selectionBarText').textContent = selected + (small ? ' sel · ' : ' selected · ') +
         voiceRequestsFor(selected) + ' req';
+      if ($('useSelectedBtn')) {
+        $('useSelectedBtn').textContent = small ? '▶ Use' : '▶ Use in video';
+      }
     }
   }
   function quickSelectBank(n) {
@@ -3367,12 +3372,16 @@
       setSelection(keys);
       renderBank();
     });
-    ['clearSelectionBtn', 'clearSelectionBtn2'].forEach(function (id) {
+    /* Unselect all (owner 2026-12-24): bottom pop + quick row + select-tools,
+       teeno jagah ek hi kaam — tamam selection ek dabane se khatam. */
+    ['clearSelectionBtn', 'clearSelectionBtn2', 'unselectAllBtn'].forEach(function (id) {
       if (!$(id)) return;
       $(id).addEventListener('click', function () {
+        var had = selectionSet().length;
         exactQuestions = null;
         setSelection([]);
         renderBank();
+        if (had) toast(had + ' sawal unselect ho gaye — ab 0 selected.');
       });
     });
     $('useSelectedBtn').addEventListener('click', function () {

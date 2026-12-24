@@ -179,7 +179,10 @@ select:focus,input:focus,textarea:focus{outline:none;border-color:var(--gold);bo
 /* pop bottom par hai to aakhri sawal us ke peeche na chhupe */
 body.has-selection .main{padding-bottom:104px}
 @media (max-width:860px){
-  .selection-bar{left:50%;bottom:calc(80px + env(safe-area-inset-bottom))}
+  .selection-bar{left:50%;bottom:calc(80px + env(safe-area-inset-bottom));gap:5px;padding:6px}
+  /* Unselect all button ke saath bhi pop ek hi line mein rahe (360px) */
+  .selection-bar b{font-size:12px}
+  .selection-bar .btn{padding:5px 8px;font-size:12px}
   body.has-selection .main{padding-bottom:calc(168px + env(safe-area-inset-bottom))}
 }
 .topic-section{margin-bottom:18px}
