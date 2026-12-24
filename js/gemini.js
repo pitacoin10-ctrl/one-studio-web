@@ -13,10 +13,29 @@
   var SAMPLE_RATE = 24000;
 
   var BATCH_MODEL = 'gemini-3.8-flash-tts';
+  // Owner order 2026-12-24: 3.8, 3.5 aur 3.1 models bhi dalo. Gemini
+  // ki asal TTS list check ki (models API, 2026-12-24): 3.5 ka koi
+  // TTS model hai hi nahi (3.5 sirf text/transcribe hai), is liye
+  // voice models ye hain — 3.8, 3.8 Lite, 3.1, phir purane 2.5.
   var MODELS = [
+    'gemini-3.8-flash-tts',
+    'gemini-3.8-flash-lite-tts',
+    'gemini-3.1-flash-tts-preview',
     'gemini-2.5-flash-preview-tts',
     'gemini-2.5-pro-preview-tts'
   ];
+  // Batch (5 sawal = 1 request) in models par chalta hai; 2.5 par
+  // lambi batch awaz ka volume gir jata tha, is liye woh batch mein
+  // nahi. Settings mein jo model chuna ho, batch usi se banti hai.
+  var BATCH_MODELS = [
+    'gemini-3.8-flash-tts',
+    'gemini-3.8-flash-lite-tts',
+    'gemini-3.1-flash-tts-preview'
+  ];
+  function batchModel() {
+    var m = getModel();
+    return BATCH_MODELS.indexOf(m) >= 0 ? m : BATCH_MODEL;
+  }
 
   var VOICES = [
     'Kore', 'Puck', 'Charon', 'Fenrir', 'Aoede',
@@ -255,7 +274,7 @@
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
       body: JSON.stringify({
-        segments: segments, model: BATCH_MODEL, voice: voice,
+        segments: segments, model: batchModel(), voice: voice,
         slot: slot || '', fallbackSlot: fallbackSlot || ''
       })
     }).then(function (resp) {
@@ -331,7 +350,7 @@
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
       body: JSON.stringify({
-        model: BATCH_MODEL,
+        model: batchModel(),
         input: [{ type: 'user_input', content: batchContent(segments) }],
         response_format: { type: 'audio' },
         generation_config: {
@@ -534,6 +553,8 @@
     setVoice: setVoice,
     synthesize: synthesize,
     BATCH_MODEL: BATCH_MODEL,
+    BATCH_MODELS: BATCH_MODELS,
+    batchModel: batchModel,
     synthesizeBatch: synthesizeBatch,
     splitBatchBuffer: splitBatchBuffer,
     synthesizeBatchSegments: synthesizeBatchSegments,
