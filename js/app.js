@@ -1307,8 +1307,20 @@
     if (row) row.hidden = ui.template !== 'Top 100';
   }
 
+  function syncDropSummaries(pickedCount) {
+    var q = $('dropSumQuestions'), t = $('dropSumThink'), v = $('dropSumVoice');
+    if (pickedCount === undefined) {
+      pickedCount = ui.pickMode === 'manual' ? manualQuestions().length : ui.count;
+    }
+    if (q) q.textContent = pickedCount + ' sawal · ' +
+      (ui.pickMode === 'manual' ? 'Manual' : ui.pickMode === 'shuffle' ? 'Shuffle' : 'Auto');
+    if (t) t.textContent = ui.thinkTime + ' sec';
+    if (v) v.textContent = ui.questionsPerRequest + ' / request';
+  }
+
   function updateQuestionsRow() {
     var picked = pickedQuestions();
+    syncDropSummaries(picked.length);
     $('questionsValue').textContent = picked.length + ' selected · ' + Bank.count + ' in bank';
     var math = $('sceneMath');
     if (math) {
@@ -2620,6 +2632,7 @@
     if ($('photoBgRemoveBtn')) $('photoBgRemoveBtn').hidden = !ui.photoBg;
     if ($('questionCount')) $('questionCount').value = ui.count;
     if ($('templateValue')) $('templateValue').textContent = 'Template: ' + ui.template;
+    syncDropSummaries();
     updateBackupKeyUI();
   }
   function syncSwitches() {
@@ -4159,6 +4172,29 @@
       ui.shuffle = $('shuffleQuestions').checked;
       saveUI(); renderQuestionList();
     });
+
+    // New Video headings dropdown: ek waqt mein ek hi khula, haalat yaad rehti hai
+    (function initDropHeads() {
+      var heads = Array.prototype.slice.call(document.querySelectorAll('.drop-head'));
+      function setOpen(key) {
+        heads.forEach(function (h) {
+          var open = h.getAttribute('data-drop') === key;
+          h.setAttribute('aria-expanded', String(open));
+          var body = $(h.getAttribute('aria-controls'));
+          if (body) body.hidden = !open;
+        });
+        try { localStorage.setItem('os-drop-open', key || ''); } catch (e) {}
+      }
+      var saved = '';
+      try { saved = localStorage.getItem('os-drop-open') || ''; } catch (e) {}
+      setOpen(saved);
+      heads.forEach(function (h) {
+        h.addEventListener('click', function () {
+          var isOpen = h.getAttribute('aria-expanded') === 'true';
+          setOpen(isOpen ? '' : h.getAttribute('data-drop'));
+        });
+      });
+    })();
 
     $('moreToggle').addEventListener('click', function () {
       var panel = $('morePanel');

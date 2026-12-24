@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="light" />
 <title>One Studio Web — Money Quiz Studio</title>
-<link rel="stylesheet" href="css/style.css?v=makebar-20261224" />
+<link rel="stylesheet" href="css/style.css?v=headings-dropdown-20261224" />
 </head>
 <body class="locked">
 <div class="lock-screen" id="lockScreen" role="dialog" aria-modal="true" aria-labelledby="lockTitle">
@@ -73,8 +73,9 @@
     <section class="view" id="view-new">
       <div class="studio">
         <div class="controls">
-          <div class="card">
-            <h2>1 · Questions</h2>
+          <div class="card drop-card">
+            <button class="drop-head" type="button" data-drop="questions" aria-expanded="false" aria-controls="dropQuestionsBody"><span class="drop-title">1 · Questions</span><span class="drop-sum" id="dropSumQuestions"></span><span class="drop-chev" aria-hidden="true">▾</span></button>
+            <div class="drop-body" id="dropQuestionsBody" hidden>
             <p class="hint">Sawalon ki tadaad aur pick ka tareeqa.</p>
             <div id="top100TitleRow" hidden>
               <label class="label" for="top100Title">Video title (header bar — Top 100 template)</label>
@@ -133,10 +134,12 @@
               </div>
               <p class="hint">Shorts = vertical 1080×1920, zyada se zyada 10 sawal. Long = 1920×1080.</p>
             </div>
+            </div>
           </div>
 
-          <div class="card">
-            <h2>2 · Think time &amp; timing</h2>
+          <div class="card drop-card">
+            <button class="drop-head" type="button" data-drop="think" aria-expanded="false" aria-controls="dropThinkBody"><span class="drop-title">2 · Think time &amp; timing</span><span class="drop-sum" id="dropSumThink"></span><span class="drop-chev" aria-hidden="true">▾</span></button>
+            <div class="drop-body" id="dropThinkBody" hidden>
             <p class="hint">Options parhne ke baad jawab se pehle ka countdown — video bilkul yahi waqt legi.</p>
             <div class="field"><p class="label">Think time</p>
               <div class="seg" id="thinkSeg" role="group" aria-label="Think time">
@@ -152,10 +155,12 @@
               <button class="switch" type="button" role="switch" aria-checked="true" id="swSpeakNumber" aria-label="Speak the question number before the question"></button></div>
             <div class="toggle-row"><div class="t"><b>Speak the options</b><span>Fast video mein options bhi</span></div>
               <button class="switch" type="button" role="switch" aria-checked="true" id="swSpeakOptions" aria-label="Speak the options in a fast video"></button></div>
+            </div>
           </div>
 
-          <div class="card">
-            <h2>3 · Voice</h2>
+          <div class="card drop-card">
+            <button class="drop-head" type="button" data-drop="voice" aria-expanded="false" aria-controls="dropVoiceBody"><span class="drop-title">3 · Voice</span><span class="drop-sum" id="dropSumVoice"></span><span class="drop-chev" aria-hidden="true">▾</span></button>
+            <div class="drop-body" id="dropVoiceBody" hidden>
             <div class="field"><p class="label">Questions per request</p>
               <div class="seg" id="qprSeg" role="group" aria-label="Questions per request">
                 <button type="button" data-qpr="1">1</button>
@@ -178,6 +183,7 @@
                 <p class="hint">Voice, model aur keys Settings mein hain. Think time oopar wale pick se hi chalta hai.</p>
                 <button class="btn small" type="button" data-nav="settings">Open Settings</button>
               </div></div>
+            </div>
             </div>
           </div>
 
@@ -659,7 +665,7 @@
 <script src="js/bank.js?v=hangfix-20261224"></script>
 <script src="js/finance.js?v=hangfix-20261224"></script>
 <script src="js/render.js?v=urdu-right-20261224"></script>
-<script src="js/app.js?v=newvideo-clean-20261224"></script>
+<script src="js/app.js?v=headings-dropdown-20261224"></script>
 <script src="js/lock.js?v=hangfix-20261224"></script>
 </body>
 </html>
