@@ -49,6 +49,8 @@
   var LOOKS_KEY = 'one-studio-web-looks-v1';
   var bankFilter = 'all';
   var bankSearchText = '';
+  var bankTopic = 'All topics';
+  var bankCollapsedTopics = {};
   var previewIndex = 0;
   var editingIndex = -1;
   var currentView = 'dashboard';
@@ -401,6 +403,7 @@
   function shownBankQuestions() {
     var text = bankSearchText.trim().toLowerCase();
     return Bank.all.map(function (q, i) { return { q: q, index: i }; }).filter(function (row) {
+      if (bankTopic !== 'All topics' && topicOf(row.q) !== bankTopic) return false;
       if (bankFilter !== 'all' && questionStatus(row.q) !== bankFilter) return false;
       if (!text) return true;
       return (row.q.question + ' ' + topicOf(row.q) + ' ' + row.q.options.join(' '))
@@ -408,53 +411,132 @@
     });
   }
 
+  // Owner order 2026-12-24: bank topic-wise. Topic chips on top
+  // (All + har topic apni count ke sath), phir har topic ka apna
+  // section — header mein count, selected count, Select/Clear topic
+  // aur band/kholne ka chevron. Sawal ki line poori chauraai leti
+  // hai; Use/Edit chhote pill button meta line ke daayein hain.
+  function renderBankTopicChips() {
+    var wrap = $('bankTopicChips');
+    if (!wrap) return;
+    var counts = {};
+    Bank.all.forEach(function (q) { counts[topicOf(q)] = (counts[topicOf(q)] || 0) + 1; });
+    var topics = Object.keys(counts).sort(function (a, b) { return a.localeCompare(b); });
+    if (bankTopic !== 'All topics' && topics.indexOf(bankTopic) < 0) bankTopic = 'All topics';
+    wrap.innerHTML = '';
+    ['All topics'].concat(topics).forEach(function (t) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'topic-chip' + (bankTopic === t ? ' active' : '');
+      b.setAttribute('aria-pressed', String(bankTopic === t));
+      b.innerHTML = esc(t) + ' <span class="n">' + (t === 'All topics' ? Bank.count : counts[t]) + '</span>';
+      b.addEventListener('click', function () { bankTopic = t; renderBank(); });
+      wrap.appendChild(b);
+    });
+  }
+
+  function bankQuestionRow(row, localNo) {
+    var q = row.q;
+    var status = questionStatus(q);
+    var div = document.createElement('div');
+    div.className = 'qrow' + (isSelected(q) ? ' selected' : '');
+    div.innerHTML =
+      '<input type="checkbox" class="tick" aria-label="Select question" ' + (isSelected(q) ? 'checked' : '') + ' />' +
+      '<div class="body"><div class="q">' + localNo + '. ' + esc(q.question) + '</div>' +
+      '<div class="opts"><span><b>A)</b> ' + esc(q.options[0]) + '</span><span><b>B)</b> ' + esc(q.options[1]) +
+      '</span><span><b>C)</b> ' + esc(q.options[2]) + '</span><span><b>D)</b> ' + esc(q.options[3]) + '</span></div>' +
+      '<div class="meta"><span class="badge ' + status + '">' + status + '</span>' +
+      '<span class="badge ready">Answer: ' + esc(q.correct) + '</span>' +
+      '<span class="acts"><button type="button" class="mini-btn use-one" title="Use in video">▶ Use</button>' +
+      '<button type="button" class="mini-btn edit-one" title="Edit question">✎ Edit</button></span></div></div>';
+    div.querySelector('input[type=checkbox]').addEventListener('change', function (ev) {
+      var keys = selectionSet();
+      var key = questionKey(q);
+      if (ev.target.checked && keys.indexOf(key) < 0) keys.push(key);
+      if (!ev.target.checked) keys = keys.filter(function (k) { return k !== key; });
+      setSelection(keys);
+      renderBank();
+    });
+    div.querySelector('.use-one').addEventListener('click', function () {
+      var keys = selectionSet();
+      if (keys.indexOf(questionKey(q)) < 0) keys.push(questionKey(q));
+      setSelection(keys);
+      ui.pickMode = 'manual';
+      saveUI(); syncPickSeg(); renderBank();
+      showView('new');
+      toast('Sawal select ho gaya — Manual pick mein hai.');
+    });
+    div.querySelector('.edit-one').addEventListener('click', function () { openQuestionForm(row.index); });
+    return div;
+  }
+
   function renderBank() {
-    $('bankSummary').textContent = Bank.count + ' question' + (Bank.count === 1 ? '' : 's') + ' in the bank.';
+    renderBankTopicChips();
     var rows = shownBankQuestions();
+    var topicCount = Bank.topics().length;
+    $('bankSummary').textContent = Bank.count + ' question' + (Bank.count === 1 ? '' : 's') +
+      ' · ' + topicCount + ' topic' + (topicCount === 1 ? '' : 's') +
+      (rows.length !== Bank.count ? ' · showing ' + rows.length : '') + '.';
     var list = $('bankRows');
     list.innerHTML = '';
     if (!rows.length) {
-      list.innerHTML = '<p class="empty">Is filter/search mein koi sawal nahi. Sample load karein ya CSV import karein.</p>';
+      list.innerHTML = '<p class="empty">Is topic/filter/search mein koi sawal nahi. Sample load karein ya CSV import karein.</p>';
     }
-    rows.slice(0, 200).forEach(function (row) {
-      var q = row.q;
-      var status = questionStatus(q);
-      var div = document.createElement('div');
-      div.className = 'qrow' + (isSelected(q) ? ' selected' : '');
-      div.innerHTML =
-        '<input type="checkbox" aria-label="Select question" ' + (isSelected(q) ? 'checked' : '') + ' />' +
-        '<div class="body"><div class="q">' + (row.index + 1) + '. ' + esc(q.question) + '</div>' +
-        '<div class="opts">A) ' + esc(q.options[0]) + ' · B) ' + esc(q.options[1]) +
-        ' · C) ' + esc(q.options[2]) + ' · D) ' + esc(q.options[3]) + '</div>' +
-        '<div class="meta"><span class="badge topic">' + esc(topicOf(q)) + '</span>' +
-        '<span class="badge ' + status + '">' + status + '</span>' +
-        '<span class="badge ready">Answer: ' + esc(q.correct) + '</span></div></div>' +
-        '<div class="acts"><button type="button" class="btn small use-one">Use in video</button>' +
-        '<button type="button" class="btn small edit-one">Edit</button></div>';
-      div.querySelector('input[type=checkbox]').addEventListener('change', function (ev) {
+    // Group by topic, topics A–Z, sawal apne asal order mein.
+    var groups = {};
+    var order = [];
+    rows.forEach(function (row) {
+      var t = topicOf(row.q);
+      if (!groups[t]) { groups[t] = []; order.push(t); }
+      groups[t].push(row);
+    });
+    order.sort(function (a, b) { return a.localeCompare(b); });
+    var shownTotal = 0;
+    order.forEach(function (topic) {
+      var groupRows = groups[topic];
+      var selectedInTopic = groupRows.filter(function (r) { return isSelected(r.q); }).length;
+      var section = document.createElement('div');
+      section.className = 'topic-section';
+      var collapsed = !!bankCollapsedTopics[topic];
+      var head = document.createElement('div');
+      head.className = 'topic-head';
+      head.innerHTML =
+        '<button type="button" class="topic-toggle" aria-expanded="' + String(!collapsed) + '">' +
+        '<span class="topic-name">' + esc(topic) + '</span>' +
+        '<span class="topic-count">' + groupRows.length + ' question' + (groupRows.length === 1 ? '' : 's') +
+        (selectedInTopic ? ' · ' + selectedInTopic + ' selected' : '') + '</span>' +
+        '<span class="chev">' + (collapsed ? '›' : '⌄') + '</span></button>' +
+        '<button type="button" class="mini-btn topic-select">' +
+        (selectedInTopic === groupRows.length ? 'Clear topic' : 'Select topic') + '</button>';
+      head.querySelector('.topic-toggle').addEventListener('click', function () {
+        bankCollapsedTopics[topic] = !bankCollapsedTopics[topic];
+        renderBank();
+      });
+      head.querySelector('.topic-select').addEventListener('click', function () {
         var keys = selectionSet();
-        var key = questionKey(q);
-        if (ev.target.checked && keys.indexOf(key) < 0) keys.push(key);
-        if (!ev.target.checked) keys = keys.filter(function (k) { return k !== key; });
+        var allOn = selectedInTopic === groupRows.length;
+        groupRows.forEach(function (r) {
+          var key = questionKey(r.q);
+          if (allOn) keys = keys.filter(function (k) { return k !== key; });
+          else if (keys.indexOf(key) < 0) keys.push(key);
+        });
         setSelection(keys);
         renderBank();
       });
-      div.querySelector('.use-one').addEventListener('click', function () {
-        var keys = selectionSet();
-        if (keys.indexOf(questionKey(q)) < 0) keys.push(questionKey(q));
-        setSelection(keys);
-        ui.pickMode = 'manual';
-        saveUI(); syncPickSeg(); renderBank();
-        showView('new');
-        toast('Sawal select ho gaya — Manual pick mein hai.');
-      });
-      div.querySelector('.edit-one').addEventListener('click', function () { openQuestionForm(row.index); });
-      list.appendChild(div);
+      section.appendChild(head);
+      if (!collapsed) {
+        groupRows.forEach(function (row, i) {
+          if (shownTotal >= 200) return;
+          shownTotal++;
+          section.appendChild(bankQuestionRow(row, i + 1));
+        });
+      }
+      list.appendChild(section);
     });
     if (rows.length > 200) {
       var more = document.createElement('p');
       more.className = 'muted';
-      more.textContent = '…aur ' + (rows.length - 200) + ' sawal (search se kam karein).';
+      more.textContent = '…aur ' + (rows.length - 200) + ' sawal (topic ya search se kam karein).';
       list.appendChild(more);
     }
     var selected = selectionSet().length;

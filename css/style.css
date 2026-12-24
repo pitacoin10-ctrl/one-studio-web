@@ -148,22 +148,57 @@ select:focus,input:focus,textarea:focus{outline:none;border-color:var(--gold);bo
 .progress-bar{height:100%;background:linear-gradient(90deg,var(--gold),#16a34a);transition:width .2s}
 .render video{width:100%;max-height:520px;margin-top:12px;border-radius:14px;background:#000}
 .render-meta{font-size:13px;color:var(--muted);margin:10px 0;white-space:pre-line}
-/* bank */
+/* bank — topic-wise (owner order 2026-12-24): topic chips, har
+   topic ka section, sawal ki line poori chauraai, smart tick box,
+   chhote Use/Edit pill meta line mein. */
 .toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
 .toolbar .search{flex:1;min-width:200px}
 .bank-filter{flex:0 1 auto}
+.bank-topics{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}
+.topic-chip{border:1.5px solid var(--line);background:#fff;border-radius:99px;padding:7px 13px;
+  font-weight:700;font-size:13.5px;color:#41546f;min-height:38px;display:inline-flex;align-items:center;gap:7px}
+.topic-chip .n{background:#e7edf5;color:#41546f;border-radius:99px;font-size:11.5px;font-weight:800;padding:1px 8px}
+.topic-chip.active{background:var(--navy2);border-color:var(--navy2);color:#fff}
+.topic-chip.active .n{background:var(--gold);color:#4a3200}
 .select-tools{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin:12px 0}
 .selection-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:var(--navy2);color:#fff;
   border-radius:14px;padding:12px 14px;margin-bottom:12px;position:sticky;bottom:8px;z-index:5;box-shadow:var(--shadow)}
-.qrow{display:flex;gap:12px;padding:14px 4px;border-bottom:1px solid #eef2f8;align-items:flex-start}
+.topic-section{margin-bottom:18px}
+.topic-section:last-child{margin-bottom:0}
+.topic-head{display:flex;align-items:center;gap:8px;background:linear-gradient(90deg,var(--navy2),var(--navy3));
+  border-radius:12px;padding:6px 8px 6px 14px;margin-bottom:4px}
+.topic-toggle{flex:1;min-width:0;display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:6px;
+  align-items:center;background:transparent;border:0;color:#fff;text-align:left;padding:4px 0;min-height:40px}
+.topic-name{font-size:15.5px;font-weight:800;letter-spacing:.2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.topic-count{font-size:12.5px;color:#bcd0ec;white-space:nowrap}
+.topic-toggle .chev{grid-column:2;grid-row:1/span 2;color:var(--gold2);font-size:20px;line-height:1}
+.topic-head .mini-btn{background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.35);color:#fff}
+.qrow{display:flex;gap:11px;padding:12px 6px;border-bottom:1px solid #eef2f8;align-items:flex-start}
 .qrow:last-child{border-bottom:0}
 .qrow.selected{background:var(--gold-soft);border-radius:12px;padding-left:10px;padding-right:10px}
-.qrow input[type=checkbox]{width:24px;height:24px;flex:0 0 24px;margin-top:2px;accent-color:var(--navy2)}
+/* smart tick box */
+input.tick,.check-line input[type=checkbox]{appearance:none;-webkit-appearance:none;width:28px;height:28px;flex:0 0 28px;
+  margin:1px 0 0;border:2px solid #b9c6da;border-radius:9px;background:#fff;cursor:pointer;position:relative;
+  transition:background .15s,border-color .15s,transform .1s}
+input.tick:hover,.check-line input[type=checkbox]:hover{border-color:var(--gold)}
+input.tick:active,.check-line input[type=checkbox]:active{transform:scale(.92)}
+input.tick:checked,.check-line input[type=checkbox]:checked{background:linear-gradient(180deg,var(--gold2),var(--gold));border-color:#d99e00}
+input.tick:checked::after,.check-line input[type=checkbox]:checked::after{content:"✓";position:absolute;inset:0;
+  display:grid;place-items:center;color:#4a3200;font-size:18px;font-weight:900;line-height:1}
+input.tick:indeterminate,.check-line input[type=checkbox]:indeterminate{background:var(--gold-soft);border-color:var(--gold)}
+input.tick:indeterminate::after,.check-line input[type=checkbox]:indeterminate::after{content:"–";position:absolute;inset:0;
+  display:grid;place-items:center;color:#7a5600;font-size:18px;font-weight:900;line-height:1}
+input.tick:focus-visible,.check-line input[type=checkbox]:focus-visible{outline:3px solid rgba(245,179,1,.55);outline-offset:2px}
 .qrow .body{flex:1;min-width:0}
-.qrow .q{font-weight:700;font-size:15px}
-.qrow .opts{color:var(--muted);font-size:13px;margin-top:3px}
-.qrow .meta{display:flex;gap:6px;flex-wrap:wrap;margin-top:7px;align-items:center}
-.qrow .acts{display:flex;gap:6px;flex-wrap:wrap}
+.qrow .q{font-weight:700;font-size:15.5px;line-height:1.5;overflow-wrap:anywhere}
+.qrow .opts{display:flex;flex-wrap:wrap;gap:2px 16px;color:var(--muted);font-size:13.5px;margin-top:4px;line-height:1.5}
+.qrow .opts b{color:#41546f}
+.qrow .meta{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;align-items:center}
+.qrow .acts{margin-left:auto;display:flex;gap:6px}
+.mini-btn{min-height:34px;padding:4px 12px;border-radius:99px;border:1.5px solid var(--line);background:#fff;
+  color:#41546f;font-weight:700;font-size:12.5px;white-space:nowrap}
+.mini-btn:hover{border-color:var(--gold);background:var(--gold-soft);color:#7a5600}
+.mini-btn.use-one{border-color:#f0d48a;background:var(--gold-soft);color:#7a5600}
 /* review / videos */
 .sync-note{display:flex;gap:12px;background:#fff;border:1px solid var(--line);border-radius:var(--radius);
   box-shadow:var(--shadow);padding:16px;margin-bottom:16px;font-size:14.5px}
@@ -228,7 +263,11 @@ select:focus,input:focus,textarea:focus{outline:none;border-color:var(--gold);bo
   .two{grid-template-columns:1fr}
   .bank-filter{width:100%}
   .bank-filter button{flex:1}
-  .qrow .acts{flex-direction:column}
+  .topic-chip{flex:1 1 auto;justify-content:center}
+  #view-bank .card{padding:12px 10px}
+  .topic-head{padding-left:11px}
+  .qrow{gap:9px;padding:11px 2px}
+  .qrow.selected{padding-left:8px;padding-right:8px}
   .video-grid{grid-template-columns:1fr 1fr;gap:10px}
   .bottom-nav{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:50;background:var(--navy);
     padding:8px 6px calc(8px + env(safe-area-inset-bottom));gap:4px;box-shadow:0 -8px 30px rgba(10,28,56,.35)}
