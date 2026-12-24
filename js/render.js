@@ -35,10 +35,14 @@
      CUR carries the per-render options the draw functions need
      (lang, channelName, tagline, photo image, explicit styles). */
   var CUR = { lang: 'en', channelName: '', tagline: '', photoImg: null,
-              optionStyle: '', timerStyle: '' };
+              optionStyle: '', timerStyle: '', rtl: false };
   var URDU_LETTERS = ['\u0627\u0644\u0641', '\u0628', '\u062c', '\u062f']; // الف ب ج د
   var URDU_FONT = "'Noto Nastaliq Urdu', 'Noto Naskh Arabic', serif";
   function isUrdu() { return CUR.lang === 'ur'; }
+  // Option badge/text side: Urdu (Arabic-script) sawal ya options
+  // hon to A/B/C/D badge hamesha RIGHT side par, chahe video
+  // language setting English hi kyun na ho (owner 2026-12-24).
+  function isRtl() { return isUrdu() || !!CUR.rtl; }
   function hasArabic(t) { return /[\u0600-\u06FF]/.test(String(t || '')); }
   function fontStr(weight, size) {
     return weight + ' ' + size + 'px ' +
@@ -46,8 +50,8 @@
   }
   function letterFor(i) { return isUrdu() ? URDU_LETTERS[i] : LETTERS[i]; }
   function alignStart(ctx) {
-    ctx.textAlign = isUrdu() ? 'right' : 'left';
-    ctx.direction = isUrdu() ? 'rtl' : 'ltr';
+    ctx.textAlign = isRtl() ? 'right' : 'left';
+    ctx.direction = isRtl() ? 'rtl' : 'ltr';
   }
   function correctLetter(q) {
     var i = LETTERS.indexOf(q && q.correct);
@@ -872,8 +876,8 @@
     var qLines = wrapText(ctx, q.question, cardW - 96);
     var cardY = wide ? 120 : 190;
     var cardH = (wide ? 84 : 120) + qLines.length * LH;
-    ctx.direction = isUrdu() ? 'rtl' : 'ltr';
-    ctx.textAlign = isUrdu() ? 'right' : 'left';
+    ctx.direction = isRtl() ? 'rtl' : 'ltr';
+    ctx.textAlign = isRtl() ? 'right' : 'left';
     ctx.textBaseline = 'alphabetic';
     switch (tpl.qStyle || 'bar') {
       case 'pill':
@@ -885,7 +889,7 @@
         qLines.forEach(function (line, i) {
           ctx.fillText(line, W / 2, cardY + (wide ? 68 : 100) + i * LH);
         });
-        ctx.textAlign = isUrdu() ? 'right' : 'left';
+        ctx.textAlign = isRtl() ? 'right' : 'left';
         return cardY + cardH;
       case 'bubble':
         ctx.fillStyle = '#ffffff';
@@ -893,7 +897,7 @@
         ctx.fill();
         ctx.fillStyle = tpl.ink;
         qLines.forEach(function (line, i) {
-          ctx.fillText(line, isUrdu() ? cardX + cardW - 48 : cardX + 48, cardY + (wide ? 68 : 100) + i * LH);
+          ctx.fillText(line, isRtl() ? cardX + cardW - 48 : cardX + 48, cardY + (wide ? 68 : 100) + i * LH);
         });
         return cardY + cardH + 34;
       case 'card':
@@ -910,7 +914,7 @@
         ctx.fillRect(cardX + 4, cardY + 4, cardW - 8, 14);
         ctx.fillStyle = tpl.ink;
         qLines.forEach(function (line, i) {
-          ctx.fillText(line, isUrdu() ? cardX + cardW - 48 : cardX + 48, cardY + (wide ? 78 : 114) + i * LH);
+          ctx.fillText(line, isRtl() ? cardX + cardW - 48 : cardX + 48, cardY + (wide ? 78 : 114) + i * LH);
         });
         return cardY + cardH + 14;
       case 'ribbon': {
@@ -938,7 +942,7 @@
         qLines.forEach(function (line, i) {
           ctx.fillText(line, W / 2, cardY + (wide ? 68 : 100) + i * LH);
         });
-        ctx.textAlign = isUrdu() ? 'right' : 'left';
+        ctx.textAlign = isRtl() ? 'right' : 'left';
         return cardY + cardH;
       }
       case 'diamond':
@@ -953,12 +957,12 @@
         qLines.forEach(function (line, i) {
           ctx.fillText(line, W / 2, cardY + (wide ? 68 : 100) + i * LH);
         });
-        ctx.textAlign = isUrdu() ? 'right' : 'left';
+        ctx.textAlign = isRtl() ? 'right' : 'left';
         return cardY + cardH;
       case 'plain': {
         ctx.fillStyle = tpl.ink;
         qLines.forEach(function (line, i) {
-          ctx.fillText(line, isUrdu() ? cardX + cardW - 48 : cardX + 48, cardY + 60 + i * LH);
+          ctx.fillText(line, isRtl() ? cardX + cardW - 48 : cardX + 48, cardY + 60 + i * LH);
         });
         var plainH = 60 + qLines.length * LH;
         ctx.fillStyle = tpl.accent;
@@ -972,7 +976,7 @@
         ctx.stroke();
         ctx.fillStyle = tpl.ink;
         qLines.forEach(function (line, i) {
-          ctx.fillText(line, isUrdu() ? cardX + cardW - 48 : cardX + 48, cardY + (wide ? 68 : 100) + i * LH);
+          ctx.fillText(line, isRtl() ? cardX + cardW - 48 : cardX + 48, cardY + (wide ? 68 : 100) + i * LH);
         });
         return cardY + cardH;
       default: // bar — the v1 question card, unchanged
@@ -987,7 +991,7 @@
         ctx.shadowOffsetY = 0;
         ctx.fillStyle = tpl.ink;
         qLines.forEach(function (line, i) {
-          ctx.fillText(line, isUrdu() ? cardX + cardW - 48 : cardX + 48, cardY + (wide ? 68 : 100) + i * LH);
+          ctx.fillText(line, isRtl() ? cardX + cardW - 48 : cardX + 48, cardY + (wide ? 68 : 100) + i * LH);
         });
         return cardY + cardH;
     }
@@ -1060,13 +1064,13 @@
     var badgeText = state.phase === 'answer' && isCorrect ? tpl.correct : (tpl.accentInk || '#ffffff');
     ctx.fillStyle = badgeFill;
     ctx.beginPath();
-    ctx.arc(r.x + r.w / 2, r.y + 62, 40, 0, Math.PI * 2);
+    ctx.arc(isRtl() ? r.x + r.w - 62 : r.x + r.w / 2, r.y + 62, 40, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = badgeText;
     ctx.font = fontStr(800, 48);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(letterFor(i), r.x + r.w / 2, r.y + 64);
+    ctx.fillText(letterFor(i), isRtl() ? r.x + r.w - 62 : r.x + r.w / 2, r.y + 64);
     ctx.textBaseline = 'alphabetic';
     ctx.fillStyle = textColor;
     ctx.font = fontStr(600, 44);
@@ -1103,7 +1107,7 @@
         : (isLightColour(fill) ? '#122a60' : (tpl.accentInk || '#ffffff'));
       ctx.font = fontStr(800, 72);
       ctx.textAlign = 'center';
-      ctx.fillText(letterFor(i), cx, cy - 8);
+      ctx.fillText(letterFor(i), isRtl() ? cx + rad * 0.45 : cx, cy - 8);
       ctx.fillStyle = textColor;
       ctx.font = fontStr(600, 44);
       var cLines = wrapText(ctx, opt, rad * 1.5);
@@ -1126,13 +1130,13 @@
       var badgeTextT = state.phase === 'answer' && isCorrect ? tpl.correct : (tpl.accentInk || '#ffffff');
       ctx.fillStyle = badgeFillT;
       ctx.beginPath();
-      ctx.arc(r.x + r.w / 2, r.y + 76, 44, 0, Math.PI * 2);
+      ctx.arc(isRtl() ? r.x + r.w - 76 : r.x + r.w / 2, r.y + 76, 44, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = badgeTextT;
       ctx.font = fontStr(800, 52);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(letterFor(i), r.x + r.w / 2, r.y + 78);
+      ctx.fillText(letterFor(i), isRtl() ? r.x + r.w - 76 : r.x + r.w / 2, r.y + 78);
       ctx.textBaseline = 'alphabetic';
       ctx.fillStyle = textColor;
       ctx.font = fontStr(600, 52);
@@ -1167,13 +1171,13 @@
       }
       if (style === 'list') {
         ctx.fillStyle = tpl.accent;
-        ctx.fillRect(r.x, r.y, 12, r.h);
+        ctx.fillRect(isRtl() ? r.x + r.w - 12 : r.x, r.y, 12, r.h);
       }
     }
     var badgeFill = state.phase === 'answer' && isCorrect ? '#ffffff' : tpl.accent;
     var badgeText = state.phase === 'answer' && isCorrect ? tpl.correct : (tpl.accentInk || '#ffffff');
     var badgeR = style === 'chip' ? 34 : 44;
-    var badgeX = isUrdu() ? r.x + r.w - 74 : r.x + (style === 'list' ? 76 : 74);
+    var badgeX = isRtl() ? r.x + r.w - 74 : r.x + (style === 'list' ? 76 : 74);
     ctx.fillStyle = badgeFill;
     ctx.beginPath();
     ctx.arc(badgeX, r.y + r.h / 2, badgeR, 0, Math.PI * 2);
@@ -1186,9 +1190,9 @@
     ctx.textBaseline = 'alphabetic';
     ctx.fillStyle = textColor;
     ctx.font = fontStr(600, isWide() ? 44 : 54);
-    ctx.direction = isUrdu() ? 'rtl' : 'ltr';
-    ctx.textAlign = isUrdu() ? 'right' : 'left';
-    var textX = isUrdu() ? r.x + r.w - 150 : r.x + 150;
+    ctx.direction = isRtl() ? 'rtl' : 'ltr';
+    ctx.textAlign = isRtl() ? 'right' : 'left';
+    var textX = isRtl() ? r.x + r.w - 150 : r.x + 150;
     var oLines = wrapText(ctx, opt, r.w - 220);
     var oLH = isWide() ? 52 : 64;
     var startY = r.y + r.h / 2 - ((oLines.length - 1) * oLH / 2) + (isWide() ? 15 : 18);
@@ -1271,6 +1275,8 @@
     if (ctx.canvas && ctx.canvas.width) { W = ctx.canvas.width; H = ctx.canvas.height; }
     state = Object.assign({}, state, { question: displayQuestion(state.question) });
     if (state.lang) CUR.lang = state.lang === 'ur' ? 'ur' : 'en';
+    CUR.rtl = hasArabic(state.question && state.question.question) ||
+      ((state.question && state.question.options) || []).some(hasArabic);
     if (state.channelName || state.channel) CUR.channelName = state.channelName || state.channel;
     if (state.tagline) CUR.tagline = state.tagline;
     if (state.photoImg) CUR.photoImg = state.photoImg;
@@ -1429,9 +1435,9 @@
       // Accent stripe.
       ctx.fillStyle = isCorrect ? '#ffffff' : (isDim ? '#5a6996' : ACCENTS[i]);
       ctx.save(); roundRect(ctx, x, y, ow, oh, oRad); ctx.clip();
-      ctx.fillRect(isUrdu() ? x + ow - 22 : x, y, 22, oh); ctx.restore();
+      ctx.fillRect(isRtl() ? x + ow - 22 : x, y, 22, oh); ctx.restore();
       // Round letter badge, gradient.
-      var bx = x + ow / 2, by = y + (wide ? 60 : 78), br = wide ? 40 : 46;
+      var bx = isRtl() ? x + ow - (wide ? 68 : 78) : x + ow / 2, by = y + (wide ? 60 : 78), br = wide ? 40 : 46;
       var bg2 = ctx.createLinearGradient(0, by - br, 0, by + br);
       if (isCorrect) { bg2.addColorStop(0, '#ffffff'); bg2.addColorStop(1, '#d1fae5'); }
       else if (isDim) { bg2.addColorStop(0, '#475578'); bg2.addColorStop(1, '#33415f'); }
@@ -1449,14 +1455,14 @@
       ctx.fillStyle = isCorrect ? '#ffffff' : (isDim ? '#94a3c4' : '#141c36');
       ctx.font = fontStr(700, wide ? 40 : 46);
       var lines = wrapText(ctx, opt, ow - 72).slice(0, wide ? 3 : 4);
-      if (isUrdu()) ctx.direction = 'rtl';
+      if (isRtl()) ctx.direction = 'rtl';
       lines.forEach(function (line, li) {
-        ctx.fillText(line, bx, y + (wide ? 140 : 178) + li * (wide ? 50 : 58));
+        ctx.fillText(line, x + ow / 2, y + (wide ? 140 : 178) + li * (wide ? 50 : 58));
       });
       ctx.direction = 'ltr';
       ctx.textBaseline = 'alphabetic';
       if (isCorrect) {
-        var cx = x + ow - 52, cy = y + 52;
+        var cx = isRtl() ? x + 52 : x + ow - 52, cy = y + 52;
         ctx.fillStyle = '#ffffff';
         ctx.beginPath(); ctx.arc(cx, cy, 34, 0, Math.PI * 2); ctx.fill();
         ctx.strokeStyle = '#f5b731'; ctx.lineWidth = 5;
@@ -1515,7 +1521,7 @@
     ctx.fillStyle = tpl.ink;
     alignStart(ctx);
     qLines.forEach(function (line, i) {
-      ctx.fillText(line, isUrdu() ? W - 104 : 104, cardY + 100 + i * 78);
+      ctx.fillText(line, isRtl() ? W - 104 : 104, cardY + 100 + i * 78);
     });
     var gw = (W - 112 - 28) / 2, gh = 300;
     q.options.forEach(function (opt, i) {
@@ -1532,7 +1538,7 @@
       ctx.fillStyle = '#ffffff';
       ctx.font = fontStr(800, 72);
       ctx.textAlign = 'center';
-      ctx.fillText(letterFor(i), cx, cy - 8);
+      ctx.fillText(letterFor(i), isRtl() ? cx + 64 : cx, cy - 8);
       ctx.font = fontStr(600, 44);
       var lines = wrapText(ctx, opt, 220);
       lines.slice(0, 3).forEach(function (line, li) {
@@ -1604,13 +1610,13 @@
       ctx.globalAlpha = 1;
       ctx.fillStyle = '#FBBF24';
       ctx.font = fontStr(800, 54);
-      ctx.fillText(letterFor(i) + ': ', isUrdu() ? W - 130 : 130, y + 96);
+      ctx.fillText(letterFor(i) + ': ', isRtl() ? W - 130 : 130, y + 96);
       ctx.fillStyle = '#ffffff';
       ctx.font = fontStr(600, 54);
       var lines = wrapText(ctx, opt, W - 112 - 260);
       var startY = y + 74 - ((lines.length - 1) * 32);
       lines.forEach(function (line, li) {
-        ctx.fillText(line, isUrdu() ? W - 250 : 250, startY + li * 64);
+        ctx.fillText(line, isRtl() ? W - 250 : 250, startY + li * 64);
       });
     });
     drawTimerBar(ctx, tpl, state);
@@ -1643,7 +1649,7 @@
     ctx.fillStyle = tpl.ink;
     alignStart(ctx);
     qLines.forEach(function (line, i) {
-      ctx.fillText(line, isUrdu() ? W - 104 : 104, cardY + 100 + i * 78);
+      ctx.fillText(line, isRtl() ? W - 104 : 104, cardY + 100 + i * 78);
     });
     var gw = (W - 112 - 28) / 2, gh = 300;
     q.options.forEach(function (opt, i) {
@@ -1675,7 +1681,7 @@
       var lines = wrapText(ctx, opt, gw - 190);
       var startY = y + gh / 2 - ((lines.length - 1) * 32);
       lines.forEach(function (line, li) {
-        ctx.fillText(line, isUrdu() ? x + gw - 150 : x + 40, startY + li * 64);
+        ctx.fillText(line, isRtl() ? x + gw - 150 : x + 40, startY + li * 64);
       });
     });
     drawTimerBar(ctx, tpl, state);
@@ -1699,7 +1705,7 @@
     alignStart(ctx);
     var qTop = 230;
     qLines.forEach(function (line, i) {
-      ctx.fillText(line, isUrdu() ? W - 104 : 104, qTop + 60 + i * 78);
+      ctx.fillText(line, isRtl() ? W - 104 : 104, qTop + 60 + i * 78);
     });
     ctx.fillStyle = tpl.accent;
     ctx.fillRect(104, qTop + 60 + qLines.length * 78 + 10, 200, 8);
@@ -1731,7 +1737,7 @@
       ctx.fillStyle = state.phase === 'answer' && isCorrect ? '#ffffff' : tpl.ink;
       ctx.font = fontStr(800, 52);
       ctx.textAlign = 'center';
-      ctx.fillText(letterFor(i), x + gw / 2, y + 258);
+      ctx.fillText(letterFor(i), isRtl() ? x + gw - 62 : x + gw / 2, y + 258);
       ctx.font = fontStr(600, 50);
       var lines = wrapText(ctx, opt, gw - 48);
       lines.slice(0, 2).forEach(function (line, li) {
@@ -1803,13 +1809,13 @@
       var badgeText = state.phase === 'answer' && isCorrect ? '#2FBF71' : (tpl.accentInk || '#ffffff');
       ctx.fillStyle = badgeFill;
       ctx.beginPath();
-      ctx.arc(x + 62, y + optH / 2, 40, 0, Math.PI * 2);
+      ctx.arc(isRtl() ? x + ow - 62 : x + 62, y + optH / 2, 40, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = badgeText;
       ctx.font = fontStr(800, 48);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(letterFor(i), x + 62, y + optH / 2 + 2);
+      ctx.fillText(letterFor(i), isRtl() ? x + ow - 62 : x + 62, y + optH / 2 + 2);
       ctx.textBaseline = 'alphabetic';
       ctx.fillStyle = textColor;
       ctx.font = fontStr(600, 48);
@@ -1817,7 +1823,7 @@
       var lines = wrapText(ctx, opt, ow - 150);
       var startY = y + optH / 2 - ((lines.length - 1) * 30);
       lines.forEach(function (line, li) {
-        ctx.fillText(line, isUrdu() ? x + ow - 40 : x + 122, startY + li * 58);
+        ctx.fillText(line, isRtl() ? x + ow - 122 : x + 122, startY + li * 58);
       });
     });
     if (tpl.timerExplicit && tpl.timerStyle !== 'bar') drawTimer(ctx, tpl, state);
@@ -1847,7 +1853,7 @@
     ctx.fillStyle = tpl.ink;
     alignStart(ctx);
     qLines.forEach(function (line, i) {
-      ctx.fillText(line, isUrdu() ? W - 104 : 104, cardY + 100 + i * 78);
+      ctx.fillText(line, isRtl() ? W - 104 : 104, cardY + 100 + i * 78);
     });
     // Big ring in the middle.
     var cx = W / 2, cy = cardY + cardH + 260;
@@ -1895,13 +1901,13 @@
       var badgeText = state.phase === 'answer' && isCorrect ? '#2FBF71' : (tpl.accentInk || '#ffffff');
       ctx.fillStyle = badgeFill;
       ctx.beginPath();
-      ctx.arc(x + 74, y + gh / 2, 44, 0, Math.PI * 2);
+      ctx.arc(isRtl() ? x + gw - 74 : x + 74, y + gh / 2, 44, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = badgeText;
       ctx.font = fontStr(800, 52);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(letterFor(i), x + 74, y + gh / 2 + 2);
+      ctx.fillText(letterFor(i), isRtl() ? x + gw - 74 : x + 74, y + gh / 2 + 2);
       ctx.textBaseline = 'alphabetic';
       ctx.fillStyle = textColor;
       ctx.font = fontStr(600, 52);
@@ -1909,7 +1915,7 @@
       var lines = wrapText(ctx, opt, gw - 200);
       var startY = y + gh / 2 - ((lines.length - 1) * 30);
       lines.forEach(function (line, li) {
-        ctx.fillText(line, isUrdu() ? x + gw - 40 : x + 150, startY + li * 58);
+        ctx.fillText(line, isRtl() ? x + gw - 150 : x + 150, startY + li * 58);
       });
     });
     drawAnswerLabel(ctx, tpl, state);
@@ -1992,7 +1998,7 @@
     ctx.fillRect(56, cardY + 24, 12, cardH - 48);
     ctx.fillStyle = tpl.ink;
     qLines.forEach(function (line, i) {
-      ctx.fillText(line, isUrdu() ? W - 104 : 104, cardY + 100 + i * 78);
+      ctx.fillText(line, isRtl() ? W - 104 : 104, cardY + 100 + i * 78);
     });
     var qBottom = cardY + cardH;
     drawOptions(ctx, tpl, state, qBottom);
