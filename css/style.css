@@ -162,7 +162,7 @@ select:focus,input:focus,textarea:focus{outline:none;border-color:var(--gold);bo
 .topic-chip.active .n{background:var(--gold);color:#4a3200}
 .select-tools{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin:12px 0}
 .selection-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:var(--navy2);color:#fff;
-  border-radius:14px;padding:12px 14px;margin-bottom:12px;position:sticky;bottom:8px;z-index:5;box-shadow:var(--shadow)}
+  border-radius:14px;padding:12px 14px;margin-bottom:12px;position:sticky;bottom:calc(92px + env(safe-area-inset-bottom));z-index:5;box-shadow:var(--shadow)}
 .topic-section{margin-bottom:18px}
 .topic-section:last-child{margin-bottom:0}
 .topic-head{display:flex;align-items:center;gap:8px;background:linear-gradient(90deg,var(--navy2),var(--navy3));
@@ -238,7 +238,7 @@ input.tick:focus-visible,.check-line input[type=checkbox]:focus-visible{outline:
 .design-tabs button{flex:1;min-height:42px;border-radius:11px;background:#fff;border:1.5px solid var(--line);
   font-weight:800;font-size:13.5px;color:#44577c;padding:6px 2px}
 .design-tabs button.active{background:var(--navy);color:var(--gold);border-color:var(--navy)}
-.design-panel{display:none;flex:1;min-height:0;flex-direction:column}
+.design-panel{display:none;flex:1;min-height:0;flex-direction:column;overflow-y:auto}
 .design-panel.active{display:flex}
 .design-cats{display:flex;gap:6px;flex:0 0 auto;margin-bottom:10px}
 .design-cat{flex:1;min-height:36px;border-radius:99px;background:#fff;border:1.5px solid var(--line);

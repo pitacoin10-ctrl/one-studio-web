@@ -309,9 +309,12 @@
     var out = normalizeScriptChars(String(text));
 
     Object.keys(BOND_NAMES).forEach(function (bond) {
-      out = out.split(bond).join(BOND_NAMES[bond]);
+      var re = new RegExp('(?<![A-Za-z])' + escapeRegExp(bond) + '(?![A-Za-z])', 'g');
+      out = out.replace(re, BOND_NAMES[bond]);
     });
 
+    // Coefficient alag karo: 2H2O -> "2 water", 3NaCl -> "3 sodium chloride"
+    out = out.replace(/(?<![A-Za-z0-9])(\d+)\s*(?=[A-Z])/g, '$1 ');
     FORMULA_KEYS.forEach(function (formula) {
       var re = new RegExp('(?<![A-Za-z])' + escapeRegExp(formula) + '(?![A-Za-z0-9])', 'g');
       out = out.replace(re, FORMULA_NAMES[formula]);
@@ -321,7 +324,11 @@
       out = out.replace(pair[0], pair[1]);
     });
 
+    out = out.replace(/(?<![\d.])\.(\d)/g, '0.$1');
     out = speakNumbers(out, lang);
+    out = out
+      .replace(/\$\s*(\d[\d,]*)/g, '$1 dollars')
+      .replace(/(\d+)\s*:\s*(\d+)/g, '$1 to $2');
 
     // Raw math symbols become words.
     out = out
@@ -434,7 +441,8 @@
 
   function buildAnswerLine(question, settings) {
     settings = settings || {};
-    var idx = LETTERS.indexOf(question.correct);
+    var idx = LETTERS.indexOf(String(question.correct || '').trim().toUpperCase());
+    if (idx < 0) idx = 0;
     var spoken = speakQuestionText(question, settings).options[idx];
     var line;
     if (settings.lang === 'ur') {

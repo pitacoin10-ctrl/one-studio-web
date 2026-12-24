@@ -81,12 +81,20 @@
   var exactQuestions = null; // re-render: purani video ke exact sawal
   var currentCancelFlag = null;
   var lastYtEntry = null;
+  var lastSessionVideoId = '';
+  var renderRunning = false;
   var CHECKS_KEY = 'one-studio-web-ai-checks-v1';
   var guardCache = {};
 
   function loadJSON(key, fallback) {
-    try { var v = JSON.parse(localStorage.getItem(key) || 'null'); return v == null ? fallback : v; }
-    catch (e) { return fallback; }
+    try {
+      var v = JSON.parse(localStorage.getItem(key) || 'null');
+      if (v == null) return fallback;
+      if (Array.isArray(fallback) && !Array.isArray(v)) return fallback;
+      if (fallback && typeof fallback === 'object' && !Array.isArray(fallback) &&
+          (typeof v !== 'object' || Array.isArray(v))) return fallback;
+      return v;
+    } catch (e) { return fallback; }
   }
   function saveJSON(key, value) {
     try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* blocked */ }
@@ -96,10 +104,16 @@
     }
   }
   function questionKey(q) {
-    return [(q.domain || q.certificate || ''), q.question, (q.options || []).join('|')].join('::');
+    q = q || {};
+    return [String(q.domain || q.certificate || ''), String(q.question || ''),
+      (Array.isArray(q.options) ? q.options : []).join('|')].join('::');
   }
-  function selectionSet() { return loadJSON(SELECTION_KEY, []); }
-  function setSelection(list) { saveJSON(SELECTION_KEY, list); }
+  var cachedSelection = null;
+  function selectionSet() {
+    if (!cachedSelection) cachedSelection = loadJSON(SELECTION_KEY, []);
+    return cachedSelection;
+  }
+  function setSelection(list) { cachedSelection = list; saveJSON(SELECTION_KEY, list); }
   function isSelected(q) { return selectionSet().indexOf(questionKey(q)) >= 0; }
   var cachedReviewMap = null;
   var cachedAiMap = null;
@@ -201,6 +215,9 @@
       Math.random().toString(36).slice(2, 8);
     var list = videoHistory();
     list.unshift(entry);
+    list.slice(60).forEach(function (old) {
+      if (old.id) deleteVideoBlob(old.id).catch(function () { /* ignore */ });
+    });
     saveJSON(VIDEOS_KEY, list.slice(0, 60));
     renderDashboard();
     renderVideos();
@@ -219,7 +236,7 @@
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
   }
-  function topicOf(q) { return (q.domain || q.certificate || 'General').trim() || 'General'; }
+  function topicOf(q) { return String((q && (q.domain || q.certificate)) || 'General').trim() || 'General'; }
 
   function countCap() { return ui.aspect === '16:9' ? 100 : 10; }
   function manualQuestions() {
@@ -231,14 +248,21 @@
   }
   // Auto/shuffle pool: sirf verified (Include draft on ho tab draft
   // bhi), flagged kabhi nahi, unused pehle (Bank.pick unusedFirst).
+  var autoPoolCache = null;
   function autoPool() {
-    return Bank.pick(100000, ui.topic, ui.pickMode === 'shuffle' || ui.shuffle, {
+    var shuffle = ui.pickMode === 'shuffle' || ui.shuffle;
+    var key = [ui.topic, ui.classLevel, ui.subject, ui.chapter,
+      ui.includeDraft, shuffle, Bank.count].join('|');
+    if (autoPoolCache && autoPoolCache.key === key) return autoPoolCache.pool;
+    var pool = Bank.pick(100000, ui.topic, shuffle, {
       classLevel: ui.classLevel, subject: ui.subject, chapter: ui.chapter,
       unusedFirst: true
     }).filter(function (q) {
       var st = questionStatus(q);
       return st !== 'flagged' && (ui.includeDraft || st === 'verified');
     });
+    autoPoolCache = { key: key, pool: pool };
+    return pool;
   }
   // The questions a video will actually use, by pick mode.
   function pickedQuestions() {
@@ -253,6 +277,13 @@
       var manual = manualQuestions();
       if (!manual.length) {
         return 'Manual pick khaali hai — pehle Bank mein sawal select karein. Auto sawal khamoshi se nahi lagaye jayenge.';
+      }
+      var badManual = manual.filter(function (q) {
+        return !basicValid(q) || questionStatus(q) === 'flagged';
+      });
+      if (badManual.length) {
+        return badManual.length + ' select sawal flagged ya structure-kharab hain — ' +
+          'pehle Bank/Review mein theek karein ya selection se hatayen. Video nahi banegi.';
       }
       if (manual.length > countCap()) {
         return manual.length + ' sawal select hain lekin ' +
@@ -788,6 +819,17 @@
         var tx = db.transaction('blobs', 'readwrite');
         tx.objectStore('blobs').put(
           { blob: blob, filename: filename, savedAt: new Date().toISOString() }, id);
+        tx.oncomplete = function () { db.close(); resolve(true); };
+        tx.onerror = function () { db.close(); reject(tx.error); };
+      });
+    });
+  }
+
+  function deleteVideoBlob(id) {
+    return videoDb().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        var tx = db.transaction('videos', 'readwrite');
+        tx.objectStore('videos').delete(id);
         tx.oncomplete = function () { db.close(); resolve(true); };
         tx.onerror = function () { db.close(); reject(tx.error); };
       });
@@ -1414,10 +1456,10 @@
       if (v.aspect) ui.finAspect = v.aspect;
       if (aspectOverride) ui.finAspect = aspectOverride;
       if (v.format) ui.finFormat = v.format;
-      finSaveState();
       if ($('finChannel')) $('finChannel').value = finState.channel || '';
       if ($('finItemsUr')) $('finItemsUr').value = finState.textUr;
       if ($('finItemsEn')) $('finItemsEn').value = finState.textEn;
+      finSaveState();
       document.querySelectorAll('[data-fin-lang]').forEach(function (b) {
         var on = b.getAttribute('data-fin-lang') === finState.lang;
         b.classList.toggle('active', on);
@@ -1484,17 +1526,18 @@
       card.className = 'video-card';
       card.innerHTML = '<div class="thumb">' + esc(v.channelName || 'MONEY QUIZ') + '<br/>' + esc(v.topic || 'Quiz') + '</div>' +
         '<b>' + esc(v.title || v.topic || 'Quiz video') + '</b>' +
-        '<div class="meta">' + (v.count || 0) + ' sawal · ' + esc(v.template || '') +
+        '<div class="meta">' + (Number(v.count) || 0) + ' sawal · ' + esc(v.template || '') +
         (v.aspect ? ' · ' + esc(v.aspect) : '') +
         (v.format ? ' · ' + esc(v.format) : '') +
-        (v.thinkTime ? ' · think ' + v.thinkTime + 's' : '') + ' · ' +
+        (v.thinkTime ? ' · think ' + (Number(v.thinkTime) || 5) + 's' : '') + ' · ' +
         (v.durationSec ? Math.round(v.durationSec) + ' sec · ' : '') + esc(v.date || '') +
         (v.blobStored ? ' · file is browser mein save hai' : '') + '</div>' +
         '<div class="acts"><button type="button" class="btn navy dl">Download</button>' +
         '<div class="row2"><button type="button" class="btn re">Re-render</button>' +
         '<button type="button" class="btn shorts">Shorts 9:16</button></div>' +
         '<div class="row2"><button type="button" class="btn long">Long 16:9</button>' +
-        '<button type="button" class="btn yt">YouTube pack</button></div></div>';
+        '<button type="button" class="btn yt">YouTube pack</button></div>' +
+        '<div class="row2"><button type="button" class="btn danger del">Delete video</button></div></div>';
       card.querySelector('.dl').addEventListener('click', function () {
         if (v.id) {
           getVideoBlob(v.id).then(function (rec) {
@@ -1503,7 +1546,7 @@
               return;
             }
             var dl = v.kind === 'finance' ? $('finDownloadBtn') : $('downloadBtn');
-            if (v.session && dl && !dl.hidden && dl.href) { dl.click(); return; }
+            if (v.session && lastSessionVideoId === v.id && dl && !dl.hidden && dl.href) { dl.click(); return; }
             toast('Is video ki file is browser mein save nahi hai — Re-render se dobara banayen.');
           }).catch(function () {
             toast('Download nahi hua — Re-render se dobara banayen.');
@@ -1511,6 +1554,13 @@
           return;
         }
         toast('Is video ki file save nahi hai — Re-render se dobara banayen.');
+      });
+      card.querySelector('.del').addEventListener('click', function () {
+        if (!window.confirm('Ye video My Videos se delete kar dein? File bhi is browser se hat jayegi.')) return;
+        saveJSON(VIDEOS_KEY, videoHistory().filter(function (x) { return x.id !== v.id; }));
+        if (v.id) deleteVideoBlob(v.id).catch(function () { /* ignore */ });
+        renderVideos(); renderDashboard();
+        toast('Video delete ho gayi.');
       });
       card.querySelector('.re').addEventListener('click', function () {
         restoreVideoConfig(v, null);
@@ -2065,6 +2115,9 @@
     var chain = Promise.resolve();
     groups.forEach(function (group) {
       chain = chain.then(function () {
+        if (currentCancelFlag && currentCancelFlag.cancelled) {
+          throw new Error('Render cancel ho gaya — voice requests rok di gayin.');
+        }
         if (onStep) onStep(group.start, questions.length,
           'Making voice for questions ' + (group.start + 1) + '–' + group.end +
           ' of ' + questions.length + ' (1 Gemini request)…');
@@ -2164,6 +2217,7 @@
     });
     entry.yt = youtubePackFor(entry);
     addVideoHistory(entry);
+    lastSessionVideoId = entry.id;
     showYoutubePack(entry);
     putVideoBlob(entry.id, result.blob, entry.filename).then(function () {
       updateVideoHistory(entry.id, { blobStored: true });
@@ -2175,10 +2229,12 @@
   }
 
   function runRender(questions, label) {
+    if (renderRunning) { toast('Ek video pehle se ban rahi hai — khatam honay dein ya cancel karein.'); return Promise.resolve(null); }
     if (!questions.length) {
       toast('No questions — load the sample set or import a CSV first.');
       return Promise.resolve(null);
     }
+    renderRunning = true;
     $('makeVideoBtn').disabled = true;
     $('previewBtn').disabled = true;
     if ($('cancelRenderBtn')) $('cancelRenderBtn').hidden = false;
@@ -2239,7 +2295,9 @@
         return result;
       }
       showResult(result, questions, voiceRequests);
-      var marked = Bank.markUsed ? Bank.markUsed(questions) : 0;
+      var voiceOk = !Gemini.hasVoice() || (!voiceFailed && !silentSegments.length);
+      var marked = voiceOk && Bank.markUsed ? Bank.markUsed(questions) : 0;
+      if (!voiceOk) toast('Voice adhoori hai — sawal Used mark NAHI hue, dobara video bana sakte hain.');
       if (marked) renderBank();
       if (silentSegments.length) {
         toast('Video ready — ' + silentSegments.length + ' voice segment(s) khamosh hain: ' +
@@ -2257,6 +2315,7 @@
       }
       return null;
     }).finally(function () {
+      renderRunning = false;
       $('makeVideoBtn').disabled = false;
       $('previewBtn').disabled = false;
       if ($('cancelRenderBtn')) $('cancelRenderBtn').hidden = true;
@@ -2463,10 +2522,12 @@
   }
 
   function runFinanceRender(items, label) {
+    if (renderRunning) { toast('Ek video pehle se ban rahi hai — khatam honay dein ya cancel karein.'); return Promise.resolve(null); }
     if (!items.length) {
       toast('No finance items — type 8–20 lines first.');
       return Promise.resolve(null);
     }
+    renderRunning = true;
     $('finMakeBtn').disabled = true;
     $('finPreviewBtn').disabled = true;
     if ($('finCancelBtn')) $('finCancelBtn').hidden = false;
@@ -2530,6 +2591,7 @@
       }
       return null;
     }).finally(function () {
+      renderRunning = false;
       $('finMakeBtn').disabled = false;
       $('finPreviewBtn').disabled = false;
       if ($('finCancelBtn')) $('finCancelBtn').hidden = true;
@@ -2567,6 +2629,10 @@
           return;
         }
         ui.count = parseInt(v, 10);
+        if (ui.aspect !== '16:9' && ui.count > 10) {
+          ui.count = 10;
+          toast('Shorts 9:16 mein zyada se zyada 10 sawal — count 10 kar diya. Zyada ke liye Long 16:9 chunein.');
+        }
         $('questionCount').value = ui.count;
         exactQuestions = null;
         if (ui.pickMode === 'manual') ui.pickMode = 'auto';
@@ -2680,6 +2746,7 @@
       toast('Settings save ho gayin.');
     });
     window.addEventListener('one-studio-bank-updated', function () {
+      autoPoolCache = null;
       renderBank();
       renderDashboard();
       renderTopicList();
@@ -2694,10 +2761,14 @@
       });
     }
     // Bank toolbar / selection
+    var bankSearchTimer = null;
     $('bankSearch').addEventListener('input', function () {
-      bankSearchText = $('bankSearch').value;
-      bankShown = 200;
-      renderBank();
+      clearTimeout(bankSearchTimer);
+      bankSearchTimer = setTimeout(function () {
+        bankSearchText = $('bankSearch').value;
+        bankShown = 200;
+        renderBank();
+      }, 250);
     });
     [['bankClass', function (v) { bankClass = v; }],
      ['bankSubject', function (v) { bankSubject = v; }],
@@ -2719,6 +2790,7 @@
     if ($('reviewCheckAllBtn')) $('reviewCheckAllBtn').addEventListener('click', function () {
       var queue = reviewQueue().slice(0, reviewShown);
       if (!queue.length) { toast('Review queue khaali hai.'); return; }
+      if (!window.confirm(queue.length + ' sawal AI check honge — har sawal 1 Gemini request. Pakka?')) return;
       var btn = $('reviewCheckAllBtn');
       btn.disabled = true;
       var done = 0;
@@ -2772,7 +2844,7 @@
     $('selectAllShown').addEventListener('change', function (ev) {
       exactQuestions = null;
       var keys = selectionSet();
-      shownBankQuestions().forEach(function (row) {
+      shownBankQuestions().slice(0, bankShown).forEach(function (row) {
         var key = questionKey(row.q);
         if (ev.target.checked && keys.indexOf(key) < 0) keys.push(key);
         if (!ev.target.checked) keys = keys.filter(function (k) { return k !== key; });
@@ -2853,7 +2925,15 @@
   function init() {
     loadUI();
     Bank.load();
-    if (!Bank.count) Bank.loadSample(); // first run: sample set so it works immediately
+    var bankSeen = false;
+    try { bankSeen = localStorage.getItem('one-studio-web-bank-seen') === '1'; } catch (e) { /* ignore */ }
+    if (!Bank.count && !bankSeen) {
+      Bank.loadSample(); // sirf pehli dafa
+      try { localStorage.setItem('one-studio-web-bank-seen', '1'); } catch (e) { /* ignore */ }
+    }
+    if (Bank.count) {
+      try { localStorage.setItem('one-studio-web-bank-seen', '1'); } catch (e) { /* ignore */ }
+    }
 
     // New Video screen — restore UI state.
     $('videoTopic').value = '';
@@ -3078,12 +3158,15 @@
     $('loadSampleBtn').addEventListener('click', function () {
       if (!window.confirm('Sample set load karne se maujooda bank badal jayega — Cloudflare wala bank bhi. Pakka?')) return;
       Bank.loadSample();
+      setSelection([]);
       renderBank();
       toast('Sample set loaded — 10 Class 9 Chemistry questions.');
     });
     $('clearBankBtn').addEventListener('click', function () {
       if (!window.confirm('Poora bank clear ho jayega — Cloudflare wala bank bhi. Pakka?')) return;
       Bank.clear();
+      try { localStorage.setItem('one-studio-web-bank-seen', '1'); } catch (e) { /* ignore */ }
+      setSelection([]);
       renderBank();
       toast('Bank cleared.');
     });

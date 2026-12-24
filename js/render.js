@@ -430,6 +430,11 @@
       b: parseInt(h.substr(4, 2), 16) || 0
     };
   }
+
+  function isLightColour(hex) {
+    var rgb = hexRgb(hex);
+    return (0.299 * rgb.r + 0.587 * rgb.g + 0.114 * rgb.b) > 170;
+  }
   function rgbHex(r, g, b) {
     function c(v) { var s = Math.max(0, Math.min(255, Math.round(v))).toString(16); return s.length < 2 ? '0' + s : s; }
     return '#' + c(r) + c(g) + c(b);
@@ -521,7 +526,19 @@
   /* ---------- text helpers ---------- */
 
   function wrapText(ctx, text, maxWidth) {
-    var words = String(text).split(/\s+/);
+    var words = String(text == null ? '' : text).split(/\s+/).filter(Boolean);
+    // Akela lamba lafz (URL/formula) bhi line ke andar toote.
+    var splitWords = [];
+    words.forEach(function (word) {
+      while (word.length > 1 && ctx.measureText(word).width > maxWidth) {
+        var cut = word.length - 1;
+        while (cut > 1 && ctx.measureText(word.slice(0, cut)).width > maxWidth) cut--;
+        splitWords.push(word.slice(0, cut));
+        word = word.slice(cut);
+      }
+      splitWords.push(word);
+    });
+    words = splitWords;
     var lines = [];
     var line = '';
     words.forEach(function (word) {
@@ -1082,7 +1099,8 @@
       ctx.arc(cx, cy, rad, 0, Math.PI * 2);
       ctx.fill();
       ctx.globalAlpha = 1;
-      ctx.fillStyle = state.phase === 'answer' && isCorrect ? '#ffffff' : (tpl.accentInk || '#ffffff');
+      ctx.fillStyle = state.phase === 'answer' && isCorrect ? '#ffffff'
+        : (isLightColour(fill) ? '#122a60' : (tpl.accentInk || '#ffffff'));
       ctx.font = fontStr(800, 72);
       ctx.textAlign = 'center';
       ctx.fillText(letterFor(i), cx, cy - 8);
@@ -2535,12 +2553,26 @@
       });
       audioEncoder.configure(audioPick.config);
       function waitQueue(encoder) {
-        return new Promise(function (done) {
+        return new Promise(function (done, fail) {
+          var waited = 0;
           (function check() {
             if (encodeError || encoder.encodeQueueSize <= 6) return done();
+            if (isCancelled(opts)) return fail(cancelledError());
+            waited += 5;
+            if (waited > 60000) return fail(new Error('Encoder atak gaya — render rok diya. Dobara koshish karein.'));
             setTimeout(check, 5);
           })();
         });
+      }
+      function flushWithTimeout(encoder) {
+        return Promise.race([
+          encoder.flush(),
+          new Promise(function (_, fail) {
+            setTimeout(function () {
+              fail(new Error('Encoder flush atak gaya — render rok diya.'));
+            }, 60000);
+          })
+        ]);
       }
       function yieldUi() {
         return new Promise(function (done) { setTimeout(done, 0); });
@@ -2598,7 +2630,7 @@
         }
         return audioChain;
       }).then(function () {
-        return Promise.all([videoEncoder.flush(), audioEncoder.flush()]);
+        return Promise.all([flushWithTimeout(videoEncoder), flushWithTimeout(audioEncoder)]);
       }).then(function () {
         videoEncoder.close(); audioEncoder.close();
         if (encodeError) throw encodeError;
@@ -2697,8 +2729,20 @@
   // Offline WebCodecs MP4 first (app-style, sync by construction);
   // realtime MediaRecorder WebM only as fallback for browsers
   // without WebCodecs H.264.
+  function validateQuestions(questions) {
+    (questions || []).forEach(function (q, i) {
+      if (!q || !String(q.question || '').trim() ||
+          !Array.isArray(q.options) || q.options.length !== 4 ||
+          q.options.some(function (o) { return !String(o == null ? '' : o).trim(); }) ||
+          'ABCD'.indexOf(String(q.correct || '').trim().toUpperCase()) < 0) {
+        throw new Error('Sawal ' + (i + 1) + ' kharab hai — question, exactly 4 options aur correct A-D lazmi hain.');
+      }
+      q.correct = String(q.correct).trim().toUpperCase();
+    });
+  }
   function renderVideo(opts) {
     opts = opts || {};
+    validateQuestions(opts.questions);
     setDims(opts); setCur(opts);
     return ensurePhotoBg(opts).then(function () {
       setCur(opts);
@@ -2714,9 +2758,10 @@
         updateRenderState(null, 'cancelled', 'cancelled');
         throw err; // a cancel never falls back to another render
       }
-      reportProgress(opts, 0,
-        'Offline render failed (' + err.message + ') — realtime WebM fallback (sync not guaranteed).');
-      return renderVideoRealtime(opts);
+      // Asal ghalti (draw/mux/crash) par realtime dobara nahi chalega —
+      // wohi ghalti wahan bhi aayegi aur quota/waqt zaya hoga.
+      updateRenderState(null, err.message, 'failed');
+      throw err;
     });
   }
 
@@ -3496,9 +3541,8 @@
         updateRenderState(null, 'cancelled', 'cancelled');
         throw err;
       }
-      reportProgress(opts, 0,
-        'Offline render failed (' + err.message + ') — realtime WebM fallback (sync not guaranteed).');
-      return renderFinanceVideoRealtime(opts);
+      updateRenderState(null, err.message, 'failed');
+      throw err;
     });
   }
   function renderFinanceVideoRealtime(opts) {
