@@ -20,15 +20,15 @@
 
   function unlock(password, token) {
     try { localStorage.setItem(TOKEN_STORAGE, token); } catch (e) { /* blocked */ }
-    if (window.Gemini && Gemini.setPassword) {
+    if (window.OneStudioGemini && window.OneStudioGemini.setPassword) {
       // setPassword token saaf karta hai, is liye token us ke baad rakho
-      Gemini.setPassword(password);
+      window.OneStudioGemini.setPassword(password);
       try { localStorage.setItem(TOKEN_STORAGE, token); } catch (e) { /* blocked */ }
     }
     var field = $('voicePassword');
     if (field) field.value = password;
     document.body.classList.remove('locked');
-    if (window.Bank && Bank.syncFromCloud) Bank.syncFromCloud();
+    if (window.OneStudioBank && window.OneStudioBank.syncFromCloud) window.OneStudioBank.syncFromCloud();
   }
 
   function init() {
