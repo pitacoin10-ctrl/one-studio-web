@@ -1405,21 +1405,49 @@
     if (haystackCache) haystackCache.set(q, text);
     return text;
   }
-  function shownBankQuestions() {
+  /* Counts ka scope fix (owner 2026-12-24: "Non alp 37 hn aur alp 35
+     hn kbi show hoty hn kbi ni"): pehle chapter chip kul ginti (37),
+     ALP button poori bank ki ginti (14,450) aur selection path sirf
+     filtered ginti (5) dikhata tha — teeno alag scope, is liye ghalat
+     lagte thay. Ab har count maujooda selection ke hisaab se hai:
+     jis cheez ka count hai, sirf wohi filter chhor kar baqi sab lagte
+     hain, taake button par likhi ginti = click karne par show honay
+     walay sawal. */
+  function bankMatch(q, except) {
+    var skip = ',' + (except || '') + ',';
+    function off(name) { return skip.indexOf(',' + name + ',') >= 0; }
     var text = bankSearchText.trim().toLowerCase();
+    if (!off('topic') && bankTopic !== 'All topics' && topicOf(q) !== bankTopic) return false;
+    if (!off('class') && bankClass &&
+        String(q.classLevel || '').replace(/^class\s+/i, '').trim() !== bankClass) return false;
+    if (!off('lang') && bankLang && langOf(q) !== bankLang) return false;
+    if (!off('subject') && bankSubject &&
+        String(q.subject || '').trim() !== bankSubject) return false;
+    if (!off('chapter') && bankChapter &&
+        String(q.chapter || '').trim() !== bankChapter) return false;
+    if (!off('source') && bankSource && sourceKind(q) !== bankSource) return false;
+    if (!off('alp') && !matchesAlp(q, bankAlp || 'all')) return false;
+    if (!off('status') && bankFilter !== 'all' &&
+        questionStatus(q) !== bankFilter) return false;
+    if (!off('search') && text && haystack(q).indexOf(text) < 0) return false;
+    return true;
+  }
+  function bankTally(except, keyOf) {
+    var out = {};
+    Bank.all.forEach(function (q) {
+      if (!bankMatch(q, except)) return;
+      var k = keyOf(q);
+      if (k === null || k === undefined) return;
+      out[k] = (out[k] || 0) + 1;
+    });
+    return out;
+  }
+  function shownBankQuestions() {
     var all = Bank.all;
     var rows = [];
     for (var i = 0; i < all.length; i++) {
       var q = all[i];
-      if (bankTopic !== 'All topics' && topicOf(q) !== bankTopic) continue;
-      if (bankClass && String(q.classLevel || '').replace(/^class\s+/i, '').trim() !== bankClass) continue;
-      if (bankLang && langOf(q) !== bankLang) continue;
-      if (bankSubject && String(q.subject || '').trim() !== bankSubject) continue;
-      if (bankChapter && String(q.chapter || '').trim() !== bankChapter) continue;
-      if (bankSource && sourceKind(q) !== bankSource) continue;
-      if (!matchesAlp(q, bankAlp || 'all')) continue;
-      if (bankFilter !== 'all' && questionStatus(q) !== bankFilter) continue;
-      if (text && haystack(q).indexOf(text) < 0) continue;
+      if (!bankMatch(q, '')) continue;
       rows.push({ q: q, index: i });
     }
     if (bankUnusedFirst) {
@@ -1440,10 +1468,16 @@
     var classSeg = $('bankClassSeg');
     if (classSeg) {
       classSeg.innerHTML = '';
-      [['', 'All', Bank.count], ['9', 'Class 9', idx.classCounts['9'] || 0],
-       ['10', 'Class 10', idx.classCounts['10'] || 0],
-       ['11', 'Class 11', idx.classCounts['11'] || 0],
-       ['12', 'Class 12', idx.classCounts['12'] || 0]].forEach(function (item) {
+      var classScoped = bankTally('class', function (q) {
+        return String(q.classLevel || '').replace(/^class\s+/i, '').trim() || 'none';
+      });
+      var classAll = Object.keys(classScoped).reduce(function (a, k) {
+        return a + classScoped[k];
+      }, 0);
+      [['', 'All', classAll], ['9', 'Class 9', classScoped['9'] || 0],
+       ['10', 'Class 10', classScoped['10'] || 0],
+       ['11', 'Class 11', classScoped['11'] || 0],
+       ['12', 'Class 12', classScoped['12'] || 0]].forEach(function (item) {
         var b = document.createElement('button');
         b.type = 'button';
         b.className = bankClass === item[0] ? 'active' : '';
@@ -1476,7 +1510,10 @@
     }
     var subjBtn = $('bankSubjectBtn');
     if (subjBtn) {
-      var subjCount = bankSubject ? subjectCount(bankClass, bankLang, bankSubject) : 0;
+      var subjCount = bankSubject
+        ? (bankTally('subject,chapter', function (q) {
+            return String(q.subject || '').trim() || null;
+          })[bankSubject] || 0) : 0;
       subjBtn.innerHTML = '<span class="s-name">' +
         esc(bankSubject || 'All subjects') + '</span>' +
         '<span class="s-sub">' + (bankSubject
@@ -1486,13 +1523,24 @@
     }
     var chWrap = $('bankChapterChips');
     if (chWrap) {
-      var counts = chapterCountsFor(bankClass, bankLang, bankSubject);
+      var counts = bankTally('chapter', function (q) {
+        return String(q.chapter || '').trim() || null;
+      });
       var chapters = Object.keys(counts).sort(function (a, b) {
         return a.localeCompare(b, undefined, { numeric: true });
       });
-      if (bankChapter && chapters.indexOf(bankChapter) < 0) bankChapter = '';
+      if (bankChapter && chapters.indexOf(bankChapter) < 0) {
+        chapters.push(bankChapter);
+        chapters.sort(function (a, b) {
+          return a.localeCompare(b, undefined, { numeric: true });
+        });
+        counts[bankChapter] = 0;
+      }
+      var chapterAll = Object.keys(counts).reduce(function (a, k) {
+        return a + counts[k];
+      }, 0);
       chWrap.innerHTML = '';
-      [['', 'All chapters']].concat(chapters.map(function (c) {
+      [['', 'All chapters · ' + chapterAll.toLocaleString()]].concat(chapters.map(function (c) {
         return [c, 'Ch ' + c + ' · ' + counts[c].toLocaleString()];
       })).forEach(function (item) {
         var b = document.createElement('button');
@@ -1506,13 +1554,17 @@
         chWrap.appendChild(b);
       });
     }
+    var alpScoped = bankTally('alp', function (q) {
+      return alpStatus(q) || 'neutral';
+    });
     document.querySelectorAll('#bankAlpSeg button').forEach(function (b) {
       var mode = b.getAttribute('data-alp') || '';
       var on = mode === bankAlp;
       b.classList.toggle('active', on);
       b.setAttribute('aria-pressed', String(on));
-      var n = mode === 'alp' ? idx.alpCounts.alp + idx.alpCounts.neutral
-        : mode === 'non' ? idx.alpCounts.non : Bank.count;
+      var n = mode === 'alp' ? (alpScoped.alp || 0) + (alpScoped.neutral || 0)
+        : mode === 'non' ? (alpScoped.non || 0)
+        : (alpScoped.alp || 0) + (alpScoped.neutral || 0) + (alpScoped.non || 0);
       b.innerHTML = esc(mode === 'alp' ? 'ALP only' : mode === 'non' ? 'Non-ALP' : 'All') +
         '<small>' + n.toLocaleString() + '</small>';
     });
@@ -1531,11 +1583,14 @@
     grid.innerHTML = '';
     var items = [];
     var allCount = 0;
+    var subjScoped = bankTally('subject,chapter', function (q) {
+      return String(q.subject || '').trim() || null;
+    });
     idx.subjectNames.forEach(function (name) {
-      var n = subjectCount(bankClass, bankLang, name);
+      var n = subjScoped[name] || 0;
       if (n > 0) { items.push([name, name, n]); allCount += n; }
     });
-    items.unshift(['', 'All subjects', allCount || Bank.count]);
+    items.unshift(['', 'All subjects', allCount]);
     items.forEach(function (item) {
       var b = document.createElement('button');
       b.type = 'button';
