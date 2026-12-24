@@ -54,6 +54,13 @@
   var previewIndex = 0;
   var editingIndex = -1;
   var currentView = 'dashboard';
+  // Design Studio mock state (applied 2026-12-24): tab, category,
+  // page — templates 12-12 ke pages mein, scrolling khatam.
+  var designTab = 'template';
+  var designCat = 'all';
+  var designPage = 0;
+  var designPlayTimer = null;
+  var keyEditingSlot = '';
 
   function loadJSON(key, fallback) {
     try { var v = JSON.parse(localStorage.getItem(key) || 'null'); return v == null ? fallback : v; }
@@ -159,6 +166,7 @@
         wrap.appendChild(label);
       }
       var saved = keyBoxStatus[box.slot];
+      var editing = keyEditingSlot === box.slot;
       var card = document.createElement('div');
       card.className = 'key-box';
       var head = document.createElement('div');
@@ -173,30 +181,133 @@
         : (saved ? 'Saved on Cloudflare ••••' + saved.hint : 'Not saved');
       head.appendChild(name);
       head.appendChild(status);
-      var row = document.createElement('div');
-      row.className = 'key-box-row';
+      card.appendChild(head);
+
+      function deleteButton() {
+        var delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn danger';
+        delBtn.textContent = 'Delete';
+        delBtn.setAttribute('aria-label', box.name + ' ki key delete karein');
+        delBtn.addEventListener('click', function () {
+          if (!Gemini.getPassword()) {
+            keyBoxesResult('Pehle oopar Voice password likhen, phir Delete karen.');
+            return;
+          }
+          if (!window.confirm(box.name + ' ki key Cloudflare se delete kar dein?')) return;
+          delBtn.disabled = true;
+          Gemini.deleteKey(box.slot).then(function () {
+            delete keyBoxStatus[box.slot];
+            if (keyEditingSlot === box.slot) keyEditingSlot = '';
+            if (box.custom) {
+              saveCustomKeyTopics(loadCustomKeyTopics().filter(function (t) {
+                return t.slot !== box.slot;
+              }));
+            }
+            keyBoxesResult(box.name + ' key delete ho gayi.');
+            renderKeyBoxes();
+          }).catch(function (err) {
+            keyBoxesResult(box.name + ' key delete nahi hui: ' + err.message);
+          }).then(function () { delBtn.disabled = false; });
+        });
+        return delBtn;
+      }
+
+      if (!editing) {
+        // Saved key par Edit, khaali box par Add key (mock 2026-12-24).
+        var row = document.createElement('div');
+        row.className = 'key-box-row';
+        var editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = saved ? 'btn primary' : 'btn navy';
+        editBtn.textContent = saved ? '✎ Edit' : 'Add key';
+        editBtn.addEventListener('click', function () {
+          if (!Gemini.getPassword()) {
+            keyBoxesResult('Pehle oopar Voice password likhen, phir key ' +
+              (saved ? 'edit' : 'add') + ' karen.');
+            $('voicePassword').focus();
+            return;
+          }
+          keyEditingSlot = box.slot;
+          renderKeyBoxes();
+          var inp = wrap.querySelector('.key-edit-input');
+          if (inp) inp.focus();
+        });
+        row.appendChild(editBtn);
+        if (saved) row.appendChild(deleteButton());
+        card.appendChild(row);
+        wrap.appendChild(card);
+        return;
+      }
+
+      // Edit mode: purani key nazar nahi aati (Cloudflare par
+      // encrypted hai, sirf aakhri 4 huroof) — nayi key paste karke
+      // Test key, phir Save new key; purani khud badal jati hai.
+      var note = document.createElement('p');
+      note.className = 'key-edit-note';
+      note.textContent = saved
+        ? 'Purani key (••••' + saved.hint + ') dikhai nahi ja sakti — woh Cloudflare par encrypted save hai. Neeche nayi key likhein, woh purani ki jagah save ho jayegi.'
+        : 'Is topic ki key Cloudflare par encrypted save hogi. Voice password lazmi hai — usi se key khulti hai.';
+      card.appendChild(note);
+      var editRow = document.createElement('div');
+      editRow.className = 'key-box-row';
       var input = document.createElement('input');
-      input.className = 'title-input';
+      input.className = 'key-edit-input';
       input.type = 'password';
       input.autocomplete = 'off';
-      input.placeholder = saved ? 'Paste new key to replace' : 'Paste Gemini key';
-      input.setAttribute('aria-label', box.name + ' Gemini key');
+      input.placeholder = saved ? 'Nayi key yahan paste karein' : 'Gemini key yahan paste karein';
+      input.setAttribute('aria-label', box.name + ' nayi Gemini key');
+      var eyeBtn = document.createElement('button');
+      eyeBtn.type = 'button';
+      eyeBtn.className = 'btn key-eye';
+      eyeBtn.textContent = '👁';
+      eyeBtn.setAttribute('aria-label', 'Key dikhao ya chhupao');
+      eyeBtn.addEventListener('click', function () {
+        input.type = input.type === 'password' ? 'text' : 'password';
+        eyeBtn.textContent = input.type === 'password' ? '👁' : '🙈';
+      });
+      editRow.appendChild(input);
+      editRow.appendChild(eyeBtn);
+      card.appendChild(editRow);
+
+      var btnRow = document.createElement('div');
+      btnRow.className = 'key-box-row';
+      btnRow.style.marginTop = '8px';
+      function keyProblem() {
+        if (!Gemini.getPassword()) return 'Pehle oopar Voice password likhen.';
+        if (input.value.trim().length < 12) {
+          return box.name + ': poori Gemini key paste karein (kam az kam 12 huroof).';
+        }
+        return '';
+      }
+      var testBtn = document.createElement('button');
+      testBtn.type = 'button';
+      testBtn.className = 'btn';
+      testBtn.textContent = 'Test key';
+      testBtn.addEventListener('click', function () {
+        var problem = keyProblem();
+        if (problem) { keyBoxesResult(problem); return; }
+        testBtn.disabled = true;
+        keyBoxesResult(box.name + ' key test ho rahi hai (1 request)…');
+        Gemini.testKey(input.value.trim()).then(function (r) {
+          keyBoxesResult(r.ok
+            ? '✓ ' + box.name + ' key theek hai — ab Save new key dabayein.'
+            : '✗ ' + box.name + ' key test fail: ' + r.message);
+        }).then(function () { testBtn.disabled = false; });
+      });
       var saveBtn = document.createElement('button');
       saveBtn.type = 'button';
-      saveBtn.className = 'btn-ghost';
-      saveBtn.textContent = 'Save';
+      saveBtn.className = 'btn primary';
+      saveBtn.textContent = saved ? 'Save new key' : 'Save key';
       saveBtn.addEventListener('click', function () {
+        var problem = keyProblem();
+        if (problem) { keyBoxesResult(problem); return; }
         var key = input.value.trim();
-        if (!Gemini.getPassword()) {
-          keyBoxesResult('Pehle oopar Voice password likhen, phir key Save karen.');
-          return;
-        }
-        if (!key) { keyBoxesResult(box.name + ': pehle key paste karen.'); return; }
         saveBtn.disabled = true;
         keyBoxesResult(box.name + ' key Cloudflare par save ho rahi hai…');
         Gemini.saveKey(box.slot, key).then(function (r) {
-          input.value = '';
           keyBoxStatus[box.slot] = { hint: r.hint || key.slice(-4) };
+          keyEditingSlot = '';
           keyBoxesResult(box.name + ' key save ho gayi (••••' +
             keyBoxStatus[box.slot].hint + '). Ab is topic ki video isi key se banegi.');
           renderKeyBoxes();
@@ -204,36 +315,19 @@
           keyBoxesResult(box.name + ' key save nahi hui: ' + err.message);
         }).then(function () { saveBtn.disabled = false; });
       });
-      var delBtn = document.createElement('button');
-      delBtn.type = 'button';
-      delBtn.className = 'btn-ghost btn-danger';
-      delBtn.textContent = 'Delete';
-      delBtn.addEventListener('click', function () {
-        if (!Gemini.getPassword()) {
-          keyBoxesResult('Pehle oopar Voice password likhen, phir Delete karen.');
-          return;
-        }
-        if (!window.confirm(box.name + ' ki key Cloudflare se delete kar dein?')) return;
-        delBtn.disabled = true;
-        Gemini.deleteKey(box.slot).then(function () {
-          delete keyBoxStatus[box.slot];
-          input.value = '';
-          if (box.custom) {
-            saveCustomKeyTopics(loadCustomKeyTopics().filter(function (t) {
-              return t.slot !== box.slot;
-            }));
-          }
-          keyBoxesResult(box.name + ' key delete ho gayi.');
-          renderKeyBoxes();
-        }).catch(function (err) {
-          keyBoxesResult(box.name + ' key delete nahi hui: ' + err.message);
-        }).then(function () { delBtn.disabled = false; });
+      var cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'btn';
+      cancelBtn.textContent = 'Cancel';
+      cancelBtn.addEventListener('click', function () {
+        keyEditingSlot = '';
+        renderKeyBoxes();
       });
-      row.appendChild(input);
-      row.appendChild(saveBtn);
-      row.appendChild(delBtn);
-      card.appendChild(head);
-      card.appendChild(row);
+      btnRow.appendChild(testBtn);
+      btnRow.appendChild(saveBtn);
+      btnRow.appendChild(cancelBtn);
+      if (saved) btnRow.appendChild(deleteButton());
+      card.appendChild(btnRow);
       wrap.appendChild(card);
     });
   }
@@ -714,24 +808,44 @@
     });
   }
 
+  function designStyleLabel(v) {
+    return { '': 'Template style', '2x2': '2×2 cards', bar: 'Bar', pill: 'Pill',
+      card: 'Card', tile: 'Tile', chip: 'Chip', circle: 'Circle',
+      diamond: 'Diamond', list: 'List' }[v] || v;
+  }
+  function designTimerLabel(v) {
+    return { '': 'Template timer', ring: 'Ring timer', bar: 'Bar timer',
+      number: 'Number timer' }[v] || v;
+  }
+  function renderDesignMeta() {
+    if ($('designSelName')) $('designSelName').textContent = ui.template;
+    if ($('designMetaThink')) $('designMetaThink').textContent = 'Think ' + ui.thinkTime + 's';
+    if ($('designMetaStyle')) $('designMetaStyle').textContent = designStyleLabel(ui.design.optStyle);
+    if ($('designMetaTimer')) $('designMetaTimer').textContent = designTimerLabel(ui.design.timerStyle);
+    var dcap = $('designCaption');
+    if (dcap) dcap.textContent = ui.template +
+      (ui.design.bg ? ' · rang ' + ui.design.bg : '') +
+      (ui.design.optStyle ? ' · options ' + designStyleLabel(ui.design.optStyle) : '') +
+      (ui.design.timerStyle ? ' · timer ' + designTimerLabel(ui.design.timerStyle) : '');
+  }
+
   function renderLivePreview() {
     var picked = pickedQuestions();
     var q = picked[previewIndex % Math.max(1, picked.length)] || Bank.all[0];
     var topic = ($('videoTopic') && $('videoTopic').value.trim()) || ui.topic;
-    ['livePreview', 'designPreview'].forEach(function (id) {
-      var img = $(id);
-      if (!img || !q) return;
+    // Sirf jo screen khuli hai usi ka aik preview banta hai —
+    // pehle dono (New + Design) har click par bante thay.
+    var imgId = currentView === 'design' ? 'designPreview'
+      : currentView === 'new' ? 'livePreview' : '';
+    var img = imgId ? $(imgId) : null;
+    if (img && q) {
       try { img.src = Render.previewFrameDataURL(q, ui.template, topic, ui.thinkTime, ui.design); }
       catch (e) { /* preview is best-effort */ }
-    });
+    }
     var cap = $('previewCaption');
     if (cap && q) cap.textContent = 'Live preview — ' + ui.template + ' · sawal ' +
       ((previewIndex % Math.max(1, picked.length)) + 1) + '/' + picked.length + ' · think ' + ui.thinkTime + 's';
-    var dcap = $('designCaption');
-    if (dcap) dcap.textContent = ui.template +
-      (ui.design.bg ? ' · rang ' + ui.design.bg : '') +
-      (ui.design.optStyle ? ' · options ' + ui.design.optStyle : '') +
-      (ui.design.timerStyle ? ' · timer ' + ui.design.timerStyle : '');
+    renderDesignMeta();
   }
 
   var VIEW_TITLES = {
@@ -745,6 +859,7 @@
     settings: ['Settings', 'Voice password, keys, video defaults']
   };
   function showView(name) {
+    if (name !== 'design') stopDesignPlay();
     currentView = name;
     document.querySelectorAll('.view').forEach(function (v) {
       v.classList.toggle('active', v.id === 'view-' + name);
@@ -762,7 +877,15 @@
     $('mainScroll').scrollTop = 0;
     if (name === 'dashboard') renderDashboard();
     if (name === 'videos') renderVideos();
-    if (name === 'design') { renderDesignStudio(); renderLivePreview(); }
+    if (name === 'design') {
+      // Design khulte hi Template tab, selected template wale page par.
+      designTab = 'template';
+      designCat = 'all';
+      var meta = Render.templateMeta();
+      var idx = meta.map(function (t) { return t.name; }).indexOf(ui.template);
+      designPage = idx >= 0 ? Math.floor(idx / 12) : 0;
+      renderDesignStudio(); renderLivePreview();
+    }
     if (name === 'new') renderLivePreview();
   }
 
@@ -799,49 +922,125 @@
     });
   }
 
-  var DESIGN_BGS = ['', '#122a60', '#0a1c38', '#065f46', '#7c3aed', '#dc2626', '#0f766e', '#b45309', '#f2f4f9'];
-  var OPT_STYLES = ['', 'bar', 'pill', 'card', 'tile', 'chip', 'circle', 'diamond', 'list'];
-  var TIMER_STYLES = ['', 'ring', 'bar'];
+  /* ---------- Design Studio (approved mock applied 2026-12-24) ----------
+     Hang ki wajah: pehle khulte hi 26 templates ki 1080x1920 canvas
+     images banti theen aur har rang/style click par saari dobara.
+     Ab tiles sirf CSS mini preview hain (template ke rangon se),
+     sirf selected template ka aik live preview banta hai, tabs
+     Template/Colour/Style/Saved hain aur templates 12-12 ke pages
+     mein hain — lambi scrolling khatam. */
+  var DESIGN_BGS = ['#122a60', '#0a1c38', '#065f46', '#7c3aed', '#dc2626', '#0f766e', '#b45309', '#f2f4f9', '#f5b301'];
+  var OPT_STYLES = ['', '2x2', 'bar', 'pill', 'card', 'tile', 'chip', 'circle', 'diamond', 'list'];
+  var TIMER_STYLES = ['', 'ring', 'bar', 'number'];
+  var DESIGN_CATS = [['all', 'All'], ['dark', 'Dark'], ['bright', 'Bright'], ['light', 'Light']];
+
+  function stopDesignPlay() {
+    if (designPlayTimer) { clearInterval(designPlayTimer); designPlayTimer = null; }
+    var btn = $('designPlayBtn');
+    if (btn && btn.textContent.indexOf('Stop') >= 0) btn.innerHTML = '▶&nbsp; Play preview';
+  }
+
+  function designTemplates() {
+    var meta = Render.templateMeta();
+    return designCat === 'all' ? meta : meta.filter(function (t) { return t.cat === designCat; });
+  }
+
   function renderDesignStudio() {
     var grid = $('templateGrid');
     if (!grid) return;
-    var sample = Bank.all[0];
-    grid.innerHTML = '';
-    Render.templateNames().forEach(function (name) {
+    // Tabs
+    document.querySelectorAll('[data-design-tab]').forEach(function (b) {
+      var on = b.getAttribute('data-design-tab') === designTab;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-selected', String(on));
+    });
+    ['template', 'colour', 'style', 'saved'].forEach(function (tab) {
+      var panel = $('designPanel-' + tab);
+      if (panel) panel.classList.toggle('active', tab === designTab);
+    });
+    // Category chips with counts (All 26 / Dark 9 / Bright 11 / Light 6)
+    var meta = Render.templateMeta();
+    var cats = $('designCatChips');
+    cats.innerHTML = '';
+    DESIGN_CATS.forEach(function (pair) {
+      var count = pair[0] === 'all' ? meta.length
+        : meta.filter(function (t) { return t.cat === pair[0]; }).length;
       var b = document.createElement('button');
       b.type = 'button';
-      b.className = 'tpl' + (ui.template === name ? ' active' : '');
-      var img = document.createElement('img');
-      img.alt = name;
-      if (sample) {
-        try { img.src = Render.previewFrameDataURL(sample, name, ui.topic, ui.thinkTime, ui.design); }
-        catch (e) { /* ignore */ }
-      }
-      var label = document.createElement('span');
-      label.textContent = name;
-      b.appendChild(img); b.appendChild(label);
+      b.className = 'design-cat' + (designCat === pair[0] ? ' active' : '');
+      b.textContent = pair[1] + ' ' + count;
+      b.setAttribute('aria-pressed', String(designCat === pair[0]));
       b.addEventListener('click', function () {
-        ui.template = name;
-        $('templateValue').textContent = 'Template: ' + name;
+        designCat = pair[0]; designPage = 0; renderDesignStudio();
+      });
+      cats.appendChild(b);
+    });
+    // Template tiles: CSS mini preview only — koi canvas nahi.
+    var list = designTemplates();
+    var pages = Math.max(1, Math.ceil(list.length / 12));
+    if (designPage >= pages) designPage = pages - 1;
+    if (designPage < 0) designPage = 0;
+    grid.innerHTML = '';
+    list.slice(designPage * 12, designPage * 12 + 12).forEach(function (t) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'tpl' + (ui.template === t.name ? ' active' : '');
+      b.setAttribute('aria-label', 'Template ' + t.name);
+      b.setAttribute('aria-pressed', String(ui.template === t.name));
+      b.innerHTML =
+        '<span class="mini" style="background:linear-gradient(180deg,' + t.bg + ',' + t.bg2 + ')">' +
+          '<span class="mdot" style="background:' + t.accent + '"></span>' +
+          '<span class="mcard" style="background:' + t.card + '"></span>' +
+          '<span class="mbar"></span><span class="mbar short"></span></span>' +
+        '<span class="tname">' + esc(t.name) + '</span>';
+      b.addEventListener('click', function () {
+        stopDesignPlay();
+        ui.template = t.name;
+        ui.design.bg = '';
+        $('templateValue').textContent = 'Template: ' + t.name;
         saveUI(); renderTemplateList(); updateTop100TitleRow();
         renderDesignStudio(); renderLivePreview();
       });
       grid.appendChild(b);
     });
+    // Aakhri page par grid ki shakl waisi hi rahe (12 khane).
+    for (var i = grid.children.length; i < 12; i++) {
+      grid.appendChild(document.createElement('span'));
+    }
+    $('designPageLabel').textContent = 'Page ' + (designPage + 1) + ' / ' + pages;
+    var dots = $('designPageDots');
+    dots.innerHTML = '';
+    for (var d = 0; d < pages; d++) {
+      var dot = document.createElement('i');
+      if (d === designPage) dot.className = 'on';
+      dots.appendChild(dot);
+    }
+    $('designPrevPage').disabled = designPage === 0;
+    $('designNextPage').disabled = designPage >= pages - 1;
+    // Colour tab: Template ka apna rang pehle, phir swatches.
+    var current = meta.filter(function (t) { return t.name === ui.template; })[0] || meta[0];
     var sw = $('swatches');
     sw.innerHTML = '';
-    DESIGN_BGS.forEach(function (bg) {
-      var b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'swatch' + (ui.design.bg === bg ? ' active' : '');
-      b.style.background = bg || 'linear-gradient(135deg,#fff 45%,#cbd6e6 55%)';
-      b.title = bg || 'Template ka apna rang';
-      b.setAttribute('aria-label', bg || 'Template colour');
-      b.addEventListener('click', function () {
-        ui.design.bg = bg; saveUI(); renderDesignStudio(); renderLivePreview();
+    [{ bg: '', label: 'Template', colour: current.bg }]
+      .concat(DESIGN_BGS.map(function (bg) { return { bg: bg, label: bg, colour: bg }; }))
+      .forEach(function (item) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'swatch-wrap' + (ui.design.bg === item.bg ? ' active' : '');
+        b.setAttribute('aria-label', 'Background colour ' + item.label);
+        b.setAttribute('aria-pressed', String(ui.design.bg === item.bg));
+        b.innerHTML = '<span class="swatch" style="background:' + item.colour + '"></span>' +
+          '<span>' + esc(item.label) + '</span>';
+        b.addEventListener('click', function () {
+          stopDesignPlay();
+          ui.design.bg = item.bg;
+          if (item.bg) $('customColour').value = item.bg;
+          saveUI(); renderDesignStudio(); renderLivePreview();
+        });
+        sw.appendChild(b);
       });
-      sw.appendChild(b);
-    });
+    if (ui.design.bg) $('customColour').value = ui.design.bg;
+    // Style tab
     function styleChips(wrapId, values, key, labelFn) {
       var wrap = $(wrapId);
       wrap.innerHTML = '';
@@ -850,44 +1049,71 @@
         b.type = 'button';
         b.className = 'chip' + (ui.design[key] === v ? ' active' : '');
         b.textContent = labelFn(v);
+        b.setAttribute('aria-pressed', String(ui.design[key] === v));
         b.addEventListener('click', function () {
+          stopDesignPlay();
           ui.design[key] = v; saveUI(); renderDesignStudio(); renderLivePreview();
         });
         wrap.appendChild(b);
       });
     }
-    styleChips('optStyleChips', OPT_STYLES, 'optStyle', function (v) { return v || 'Template style'; });
-    styleChips('timerStyleChips', TIMER_STYLES, 'timerStyle', function (v) { return v || 'Template timer'; });
+    styleChips('optStyleChips', OPT_STYLES, 'optStyle', designStyleLabel);
+    styleChips('timerStyleChips', TIMER_STYLES, 'timerStyle', designTimerLabel);
+    var thinkWrap = $('designThinkChips');
+    thinkWrap.innerHTML = '';
+    [3, 5, 10].forEach(function (sec) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chip' + (ui.thinkTime === sec ? ' active' : '');
+      b.textContent = sec + ' sec';
+      b.setAttribute('aria-pressed', String(ui.thinkTime === sec));
+      b.addEventListener('click', function () {
+        stopDesignPlay();
+        ui.thinkTime = sec;
+        saveUI(); syncThinkSegs(); updateQuestionsRow();
+        renderDesignStudio(); renderLivePreview();
+      });
+      thinkWrap.appendChild(b);
+    });
+    // Saved looks (zyada se zyada 4 naye; purane zyada hon to woh
+    // bhi dikhte hain, kuch delete nahi hota).
     var looks = loadJSON(LOOKS_KEY, []);
     var wrap = $('savedLooks');
     wrap.innerHTML = looks.length ? '' : '<p class="empty">Koi saved look nahi — current design save karein.</p>';
     looks.forEach(function (look, i) {
+      var lookMeta = meta.filter(function (t) { return t.name === look.template; })[0];
       var row = document.createElement('div');
       row.className = 'look-row';
-      row.innerHTML = '<div class="t"><b>' + esc(look.name) + '</b><span>' + esc(look.template) +
+      row.innerHTML = '<span class="look-dot" style="background:' +
+        esc((look.design && look.design.bg) || (lookMeta ? lookMeta.bg : '#122a60')) + '"></span>' +
+        '<div class="t"><b>' + esc(look.name) + '</b><span>' + esc(look.template) +
         ' · think ' + look.thinkTime + 's</span></div>';
       var apply = document.createElement('button');
       apply.type = 'button'; apply.className = 'btn small primary'; apply.textContent = 'Apply';
       apply.addEventListener('click', function () {
+        stopDesignPlay();
         ui.template = look.template;
         ui.design = look.design || { bg: '', optStyle: '', timerStyle: '' };
         ui.thinkTime = normalizeThinkTime(look.thinkTime);
         $('templateValue').textContent = 'Template: ' + ui.template;
         saveUI(); syncThinkSegs(); renderTemplateList(); updateTop100TitleRow();
-        renderDesignStudio(); updateQuestionsRow();
+        renderDesignStudio(); renderLivePreview(); updateQuestionsRow();
         toast('Look lag gaya: ' + look.name);
       });
       var del = document.createElement('button');
-      del.type = 'button'; del.className = 'btn small danger'; del.textContent = 'Delete';
+      del.type = 'button'; del.className = 'btn small danger'; del.textContent = '🗑';
+      del.setAttribute('aria-label', look.name + ' delete karein');
       del.addEventListener('click', function () {
-        var list = loadJSON(LOOKS_KEY, []);
-        list.splice(i, 1);
-        saveJSON(LOOKS_KEY, list);
+        var list2 = loadJSON(LOOKS_KEY, []);
+        list2.splice(i, 1);
+        saveJSON(LOOKS_KEY, list2);
         renderDesignStudio();
+        toast('Saved look delete ho gaya: ' + look.name);
       });
       row.appendChild(apply); row.appendChild(del);
       wrap.appendChild(row);
     });
+    renderDesignMeta();
   }
 
   /* ---------- settings ---------- */
@@ -1391,22 +1617,74 @@
       renderLivePreview();
     });
     $('previewPlayBtn').addEventListener('click', function () { $('previewBtn').click(); });
+    // Design tabs / pager / custom colour (mock applied 2026-12-24)
+    document.querySelectorAll('[data-design-tab]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        designTab = b.getAttribute('data-design-tab');
+        renderDesignStudio();
+      });
+    });
+    $('designPrevPage').addEventListener('click', function () {
+      if (designPage > 0) { designPage--; renderDesignStudio(); }
+    });
+    $('designNextPage').addEventListener('click', function () {
+      designPage++; renderDesignStudio();
+    });
+    var customColourTimer = null;
+    $('customColour').addEventListener('input', function (ev) {
+      stopDesignPlay();
+      ui.design.bg = ev.target.value;
+      saveUI(); renderDesignMeta();
+      clearTimeout(customColourTimer);
+      customColourTimer = setTimeout(function () {
+        renderDesignStudio(); renderLivePreview();
+      }, 160);
+    });
+    // Play preview yahin Design Studio mein: countdown phir sahi
+    // jawab green — har second sirf aik frame banta hai.
     $('designPlayBtn').addEventListener('click', function () {
-      showView('new');
-      $('previewBtn').click();
+      if (designPlayTimer) { stopDesignPlay(); renderLivePreview(); return; }
+      var picked = pickedQuestions();
+      var q = picked[previewIndex % Math.max(1, picked.length)] || Bank.all[0];
+      if (!q) { toast('Pehle bank mein sawal dalen.'); return; }
+      var topic = ($('videoTopic') && $('videoTopic').value.trim()) || ui.topic;
+      var img = $('designPreview');
+      var btn = $('designPlayBtn');
+      var left = ui.thinkTime;
+      function frame(phase, countdownLeft) {
+        try {
+          img.src = Render.previewFrameDataURL(q, ui.template, topic,
+            ui.thinkTime, ui.design, phase, countdownLeft);
+        } catch (e) { /* preview is best-effort */ }
+      }
+      btn.innerHTML = '■&nbsp; Stop';
+      frame('countdown', left);
+      designPlayTimer = setInterval(function () {
+        left--;
+        if (left > 0) { frame('countdown', left); return; }
+        stopDesignPlay();
+        frame('answer', 0);
+        btn.innerHTML = '↻&nbsp; Play again';
+        toast('Sahi jawab: ' + q.correct + ' ✓');
+      }, 1000);
     });
     $('useInNewBtn').addEventListener('click', function () {
       showView('new');
       toast('Design New Video mein lag gaya: ' + ui.template);
     });
     $('saveLookBtn').addEventListener('click', function () {
-      var name = $('lookName').value.trim() || (ui.template + ' look');
+      var name = $('lookName').value.trim();
+      if (!name) { toast('Pehle look ka naam likhein.'); $('lookName').focus(); return; }
       var looks = loadJSON(LOOKS_KEY, []);
+      if (looks.length >= 4) {
+        toast('Zyada se zyada 4 looks — pehle aik delete karein.');
+        return;
+      }
       looks.unshift({
         name: name, template: ui.template,
         design: JSON.parse(JSON.stringify(ui.design)), thinkTime: ui.thinkTime
       });
-      saveJSON(LOOKS_KEY, looks.slice(0, 30));
+      saveJSON(LOOKS_KEY, looks);
       $('lookName').value = '';
       renderDesignStudio();
       toast('Look save ho gaya: ' + name);

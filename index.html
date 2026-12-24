@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="light" />
 <title>One Studio Web — Money Quiz Studio</title>
-<link rel="stylesheet" href="css/style.css?v=bank-topic-20261224" />
+<link rel="stylesheet" href="css/style.css?v=design-studio-20261224" />
 </head>
 <body>
 <div class="app">
@@ -252,30 +252,76 @@
     </section>
 
     <!-- ============ Design Studio ============ -->
+    <!-- Owner-approved mock applied 2026-12-24: sirf selected template
+         ka aik live preview; tiles chhoti CSS preview hain (26 bari
+         canvas images nahi banti, hang khatam); Template / Colour /
+         Style / Saved tabs, templates 12-12 ke pages mein — lambi
+         scrolling khatam. -->
     <section class="view" id="view-design">
-      <div class="studio">
-        <div class="controls">
-          <div class="card"><h2>Template</h2><p class="hint">Asal templates — jo chunein ge wahi video mein lagega.</p>
-            <div class="template-grid" id="templateGrid"></div></div>
-          <div class="card"><h2>Background colour</h2><p class="hint">Template ke background par apna rang.</p>
-            <div class="swatches" id="swatches"></div></div>
-          <div class="card"><h2>Option style</h2>
-            <div class="chips" id="optStyleChips"></div>
-            <h2 style="margin-top:16px">Timer style</h2>
-            <div class="chips" id="timerStyleChips"></div>
-            <p class="hint" style="margin-top:10px">Money Quiz jaise fixed-look templates mein option style template ka apna rehta hai.</p></div>
-          <div class="card"><h2>Saved looks</h2><p class="hint">Template + rang + style + think time ek naam se save karein.</p>
-            <div id="savedLooks"></div>
-            <div class="make-row"><input id="lookName" type="text" placeholder="Look ka naam — e.g. Real Estate Gold" />
-            <button type="button" class="btn" id="saveLookBtn">Save current look</button></div></div>
-        </div>
-        <div class="preview-wrap">
-          <div class="phone"><img id="designPreview" alt="Design preview" /></div>
-          <div class="preview-actions">
-            <button class="btn small" type="button" id="designPlayBtn">▶&nbsp; Play preview</button>
-            <button class="btn small primary" type="button" id="useInNewBtn">Use in New Video →</button>
+      <div class="design-shell">
+        <div class="design-preview card">
+          <div class="phone design-phone"><img id="designPreview" alt="Design preview" /></div>
+          <div class="design-previnfo">
+            <div class="design-selname" id="designSelName">Default</div>
+            <div class="design-selhint">Sirf yehi aik preview banta hai</div>
+            <div class="design-meta">
+              <span id="designMetaThink">Think 5s</span>
+              <span id="designMetaStyle">Template style</span>
+              <span id="designMetaTimer">Template timer</span>
+            </div>
+            <p class="design-hangnote"><b>Hang khatam:</b> tiles chhoti CSS preview hain, 26 bari images nahi banti.</p>
+            <div class="design-prevbtns">
+              <button class="btn primary" type="button" id="designPlayBtn">▶&nbsp; Play preview</button>
+              <button class="btn navy" type="button" id="useInNewBtn">Use in New Video →</button>
+            </div>
+            <p class="hint center design-caption" id="designCaption"></p>
           </div>
-          <p class="hint center" id="designCaption"></p>
+        </div>
+
+        <div class="card design-controls">
+          <div class="design-tabs" role="tablist" aria-label="Design Studio">
+            <button type="button" role="tab" data-design-tab="template" class="active" aria-selected="true">Template</button>
+            <button type="button" role="tab" data-design-tab="colour" aria-selected="false">Colour</button>
+            <button type="button" role="tab" data-design-tab="style" aria-selected="false">Style</button>
+            <button type="button" role="tab" data-design-tab="saved" aria-selected="false">Saved</button>
+          </div>
+
+          <div class="design-panel active" id="designPanel-template">
+            <div class="design-cats" id="designCatChips" aria-label="Template categories"></div>
+            <div class="template-grid" id="templateGrid"></div>
+            <div class="design-pager">
+              <button type="button" class="btn small" id="designPrevPage">‹ Prev</button>
+              <div class="design-pagelabel"><span id="designPageLabel">Page 1 / 3</span>
+                <div class="design-dots" id="designPageDots"></div></div>
+              <button type="button" class="btn small" id="designNextPage">Next ›</button>
+            </div>
+          </div>
+
+          <div class="design-panel" id="designPanel-colour">
+            <div class="swatches" id="swatches"></div>
+            <div class="custom-colour">
+              <div class="t"><b>Apna colour</b><span>Picker se koi bhi background colour chunein</span></div>
+              <input type="color" id="customColour" value="#122a60" aria-label="Custom background colour" />
+            </div>
+            <p class="hint">Colour badalne se sirf oopar wala aik preview badalta hai — saari templates dobara nahi banti, is liye hang nahi hota. “Template” wala pehla gol daira template ka apna asal colour wapas la deta hai.</p>
+          </div>
+
+          <div class="design-panel" id="designPanel-style">
+            <p class="label">Option style</p>
+            <div class="chips" id="optStyleChips"></div>
+            <p class="label design-style-label">Timer</p>
+            <div class="chips" id="timerStyleChips"></div>
+            <p class="label design-style-label">Think time</p>
+            <div class="chips" id="designThinkChips"></div>
+            <p class="hint" style="margin-top:10px">Money Quiz jaise fixed-look templates mein option style template ka apna rehta hai. Sahi jawab hamesha green hota hai.</p>
+          </div>
+
+          <div class="design-panel" id="designPanel-saved">
+            <div class="saved-looks" id="savedLooks"></div>
+            <div class="make-row design-save-row"><input id="lookName" type="text" maxlength="28" placeholder="Is look ka naam likhein…" />
+            <button type="button" class="btn primary" id="saveLookBtn">Save look</button></div>
+            <p class="hint">Saved looks zyada se zyada 4 rakhe jate hain taake screen par scroll kabhi na aye.</p>
+          </div>
         </div>
       </div>
     </section>
@@ -364,10 +410,10 @@
       </div>
       <div class="card" style="margin-top:16px">
         <h2>Gemini keys — Urdu, English &amp; topics (separate)</h2>
-        <p class="hint">Har language/topic ki apni key us ke box mein paste karke <strong>Save</strong> dabayen —
+        <p class="hint">Har language/topic ki apni key us ke box mein <strong>Add key / Edit</strong> daba kar paste karein, phir <strong>Save</strong> dabayen —
           key Cloudflare par save ho jati hai (voice password ke baghair koi nahi dekh sakta), page/browser mein nahi rehti.
           Video mein key is tartib se chunti hai: topic wali → language (English/Urdu) wali → default.
-          <strong>Delete</strong> se key Cloudflare se bhi khatam ho jati hai.</p>
+          <strong>Edit</strong> se ghalat key yahin se badli ja sakti hai (purani key nazar nahi aati, sirf aakhri 4 huroof dikhte hain), aur <strong>Delete</strong> se key Cloudflare se bhi khatam ho jati hai.</p>
         <div id="keyBoxes"></div>
         <h3 class="keys-heading">Add topic key box</h3>
         <div class="key-add-row">
@@ -402,7 +448,7 @@
 <script src="js/gemini.js?v=models-20261224"></script>
 <script src="js/bank.js?v=mockv5-20261224"></script>
 <script src="js/finance.js"></script>
-<script src="js/render.js?v=mockv5-20261224"></script>
-<script src="js/app.js?v=bank-topic-20261224"></script>
+<script src="js/render.js?v=design-studio-20261224"></script>
+<script src="js/app.js?v=design-studio-20261224"></script>
 </body>
 </html>

@@ -243,7 +243,11 @@
     var models = [];
     var preferred = opts.model || getModel();
     models.push(preferred);
-    MODELS.forEach(function (m) { if (models.indexOf(m) < 0) models.push(m); });
+    // Key test aik hi request mein hota hai (quota bacha kar) —
+    // fail ho to saaf error, chup chaap doosra model nahi.
+    if (!opts.singleModel) {
+      MODELS.forEach(function (m) { if (models.indexOf(m) < 0) models.push(m); });
+    }
     var attempt = 0;
     function next() {
       if (attempt >= models.length) return Promise.reject(new Error('All Gemini TTS models failed.'));
@@ -531,7 +535,7 @@
 
   // Small key test: synthesize one short word. Resolves true/false-ish.
   function testKey(apiKey) {
-    var opts = apiKey ? { apiKey: apiKey } : {};
+    var opts = apiKey ? { apiKey: apiKey, singleModel: true } : { singleModel: true };
     return synthesize('Hello.', opts)
       .then(function () { return { ok: true, message: 'Voice works — sound came back from the voice server.' }; })
       .catch(function (err) { return { ok: false, message: 'Voice test failed: ' + err.message }; });

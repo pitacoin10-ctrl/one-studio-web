@@ -36,7 +36,7 @@
   // bar (progress bar), layout ('stack'|'grid'|'row'),
   // qStyle ('bar'|'pill'|'bubble'|'card'|'ribbon'|'diamond'|'plain'|'frame'),
   // optStyle ('bar'|'pill'|'card'|'tile'|'diamond'|'list'|'chip'|'circle'),
-  // timerStyle ('bar'|'ring'), bgStyle ('gradient'|'flat'|'radial'|
+  // timerStyle ('bar'|'ring'|'number'), bgStyle ('gradient'|'flat'|'radial'|
   // 'dots'|'stripes'|'split'|'waves'|'sunset'), look (null, or a fixed
   // look name: 'bubble'|'kbc'|'comic'|'photocards'|'centred'|'ringtimer'|
   // 'top100').
@@ -305,11 +305,49 @@
     var t = Object.assign({}, base);
     if (design.bg) { t.bg = design.bg; t.bg2 = darker(design.bg, 0.82); }
     if (design.timerStyle) t.timerStyle = design.timerStyle;
-    if (design.optStyle && !base.look) t.optStyle = design.optStyle;
+    if (design.optStyle && !base.look) {
+      // Design Studio option styles (mock applied 2026-12-24):
+      // 2x2/Card/Tile/Chip/Circle/Diamond read as a 2x2 grid,
+      // Bar/Pill/List as one column — same as the approved mock.
+      if (design.optStyle === '2x2') { t.layout = 'grid'; t.optStyle = 'card'; }
+      else if (['card', 'tile', 'chip', 'circle', 'diamond'].indexOf(design.optStyle) >= 0) {
+        t.layout = 'grid'; t.optStyle = design.optStyle;
+      } else { t.layout = 'stack'; t.optStyle = design.optStyle; }
+    }
     return t;
   }
 
   function templateNames() { return Object.keys(TEMPLATES); }
+
+  // Design Studio categories (approved mock 2026-12-24):
+  // Dark 9, Bright 11, Light 6 — kul 26 templates.
+  var TEMPLATE_CATS = {
+    'Default': 'light', 'Dark': 'dark', 'Green': 'light',
+    'QuizBlitz Red': 'bright', 'Sunburst Cyan': 'bright',
+    'Purple Pop': 'bright', 'Jungle Green': 'bright',
+    'Midnight Gold': 'dark', 'Dark Neon': 'dark',
+    'Green — App preset': 'dark', 'Sunset Red': 'bright',
+    'JV Purple': 'dark', 'Ocean Blue': 'bright',
+    'Royal Violet': 'bright', 'Emerald Teal': 'bright',
+    'Crimson Blaze': 'bright', 'Indigo Night': 'dark',
+    'Amber Dusk': 'bright', 'Bubble Circles': 'light',
+    'KBC Diamond': 'dark', 'Comic Pop': 'bright',
+    'Photo Cards': 'light', 'Centred Card': 'light',
+    'Timer Ring': 'light', 'Top 100': 'dark', 'Money Quiz': 'dark'
+  };
+  // Colours only, for the Design Studio CSS mini tiles — drawing
+  // these needs no canvas, which is what stops the hang (pehle har
+  // template ki 1080x1920 canvas image banti thi).
+  function templateMeta() {
+    return Object.keys(TEMPLATES).map(function (name) {
+      var t = TEMPLATES[name];
+      return {
+        name: name, bg: t.bg, bg2: t.bg2, card: t.card,
+        accent: t.accent, cat: TEMPLATE_CATS[name] || 'bright',
+        look: t.look || null
+      };
+    });
+  }
 
   /* ---------- text helpers ---------- */
 
@@ -922,6 +960,16 @@
   // app's thin bottom timer bar instead.
   function drawTimer(ctx, tpl, state) {
     if (state.phase !== 'countdown') return;
+    if (tpl.timerStyle === 'number') {
+      // Sirf bara number — na ring, na bar (Design Studio mock).
+      ctx.fillStyle = tpl.ink;
+      ctx.font = '900 150px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(Math.ceil(state.countdownLeft)), W / 2, H - 260);
+      ctx.textBaseline = 'alphabetic';
+      return;
+    }
     if ((tpl.timerStyle || 'ring') === 'bar') {
       ctx.fillStyle = tpl.optionBorder && tpl.optionBorder !== 'transparent' ? tpl.optionBorder : 'rgba(0,0,0,0.25)';
       roundRect(ctx, 64, H - 150, W - 128, 18, 9);
@@ -3168,22 +3216,26 @@
   // Static preview frame of one question (data URL) — used by the
   // Preview button's first paint before the 1-question video is ready.
   // For the Top 100 look the topic doubles as the header title.
-  function previewFrameDataURL(question, templateName, topic, thinkTime, design) {
+  function previewFrameDataURL(question, templateName, topic, thinkTime, design, phase, countdownLeft) {
     var canvas = document.createElement('canvas');
     canvas.width = W;
     canvas.height = H;
     var tt = normalizeThinkTime(thinkTime);
     drawFrame(canvas.getContext('2d'), template(templateName || 'Default', design), {
       question: question, index: 0, total: 1, topic: topic || '', title: topic || '',
-      phase: 'question', countdownLeft: tt, countdownTotal: tt
+      phase: phase || 'question',
+      countdownLeft: countdownLeft == null ? tt : countdownLeft,
+      countdownTotal: tt
     });
-    return canvas.toDataURL('image/png');
+    // JPEG preview: PNG se bohat halki, phone par hang nahi karti.
+    return canvas.toDataURL('image/jpeg', 0.85);
   }
 
   window.OneStudioRender = {
     WIDTH: W,
     HEIGHT: H,
     templateNames: templateNames,
+    templateMeta: templateMeta,
     getRenderInfo: getRenderInfo,
     estimateSpeechSeconds: estimateSpeechSeconds,
     renderVideo: renderVideo,
