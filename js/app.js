@@ -1190,18 +1190,29 @@
     }
     return payload;
   }
+  // KV writes ka free hal (owner order 2026-12-26): pehle har chhoti
+  // tabdeeli 1.2 second baad Cloudflare par likhi jati thi aur har
+  // save par KV write kharch hoti thi (roz had 1000). Ab: 8 second
+  // ruk kar, aur payload wohi ho jo aakhri save mein gaya tha to
+  // save hi nahi hota. Asal tabdeeli phir bhi save hoti hai, sirf
+  // dair se — doosri device par wohi settings milti hain.
+  var lastCloudPayloadText = '';
   function scheduleCloudSync() {
     if (applyingCloudSettings) return;
     clearTimeout(cloudSyncTimer);
     cloudSyncTimer = setTimeout(function () {
       if (!Gemini.hasAuth() || !Gemini.saveSettings) return;
+      var payload = cloudSettingsPayload();
+      var payloadText = JSON.stringify(payload);
+      if (payloadText === lastCloudPayloadText) return;
       cloudSyncStatus('Settings Cloudflare par save ho rahi hain…');
-      Gemini.saveSettings(cloudSettingsPayload()).then(function () {
+      Gemini.saveSettings(payload).then(function () {
+        lastCloudPayloadText = payloadText;
         cloudSyncStatus('Settings Cloudflare par save hain — doosri device par unlock ke baad mil jayengi.');
       }).catch(function (err) {
         cloudSyncStatus('Settings cloud save nahi huin: ' + err.message);
       });
-    }, 1200);
+    }, 8000);
   }
   function applyCloudSettings(settings) {
     if (!settings || typeof settings !== 'object') return;
